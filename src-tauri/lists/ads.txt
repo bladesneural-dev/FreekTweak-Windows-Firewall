@@ -1,0 +1,36 @@
+# WinGuard — advertising endpoints
+# Common ad-serving hosts.
+ad.doubleclick.net
+ads.google.com
+adservice.google.com
+pagead2.googlesyndication.com
+googleads.g.doubleclick.net
+static.doubleclick.net
+stats.g.doubleclick.net
+ad.a-ads.com
+adnxs.com
+ib.adnxs.com
+secure.adnxs.com
+ads.yahoo.com
+adtech.yahooinc.com
+advertising.com
+ads.youtube.com
+pubads.g.doubleclick.net
+securepubads.g.doubleclick.net
+ads.pubmatic.com
+image2.pubmatic.com
+ads.rubiconproject.com
+fastlane.rubiconproject.com
+ads.adaptv.advertising.com
+adserver.yahoo.com
+banners.adfox.ru
+an.yandex.ru
+awaps.yandex.ru
+bs.yandex.ru
+ads.exoclick.com
+main.exoclick.com
+syndication.exoclick.com
+ads.yieldmo.com
+ad.mail.ru
+rs.mail.ru
+ads.vk.com
