@@ -1,11 +1,26 @@
 # Rust build artifacts
 src-tauri/target/
+winguard-mac/src-tauri/target/
+winguard-mac/corecheck/target/
 
-# Downloaded bypass tools (zapret/ByeDPI binaries)
-tools/
+# Downloaded bypass tools (zapret/ByeDPI binaries), but keep repo build scripts
+tools/*
+!tools/build-android.ps1
+!tools/set-version.ps1
+
+# Android build artifacts and local machine state
+winguard-android/.gradle/
+winguard-android/build/
+winguard-android/app/build/
+winguard-android/dist/
+winguard-android/.keystore/
+winguard-android/local.properties
+winguard-android/.cxx/
 
 # OS / editor noise
 Thumbs.db
 Desktop.ini
 .DS_Store
 *.log
+*.iml
+.idea/

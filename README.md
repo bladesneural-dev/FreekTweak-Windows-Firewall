@@ -4,23 +4,33 @@
 
 # FreekTweak
 
-**Firewall · Privacy · DPI-bypass — all in one Windows app**
+**Firewall · Privacy · DPI-bypass — Windows, macOS and Android**
 
-Файрвол, монитор соединений, твикер приватности, блокировщик обновлений и обход DPI
-в одном лёгком приложении для Windows 10/11.
+Кроссплатформенный набор FreekTweak/WinGuard: полноценный desktop-клиент для Windows,
+порт для macOS и отдельное нативное Android-приложение с локальным VPN-файрволом.
 
-![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-22d3ee)
-![Stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust-9a6bff)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%C2%B7%20macOS%20%C2%B7%20Android%2010%2B-22d3ee)
+![Stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust%20%2B%20Android%20NDK-9a6bff)
 ![Release](https://img.shields.io/badge/release-v1.0.1-41e0a0)
 ![UI](https://img.shields.io/badge/UI-RU%20%2F%20EN%20%C2%B7%203%20themes-5b8cff)
 
-Русский и английский интерфейс · три темы оформления · работает без драйвера ядра
+Windows-версия работает без драйвера ядра · Android-версия не отправляет трафик на внешний VPN-сервер
 
 </div>
 
 ---
 
-## ✨ Возможности
+## 🧩 Платформы
+
+| Каталог | Платформа | Что внутри |
+|---|---|---|
+| `src/` + `src-tauri/` | Windows 10/11 | Полная desktop-версия: firewall, монитор, privacy-твики, hosts, DPI bypass, журнал, GeoIP, паутина соединений. |
+| `winguard-mac/` | macOS | Отдельный Tauri-порт desktop-версии. Собирается на macOS через `winguard-mac/build.sh`. |
+| `winguard-android/` | Android 10+ | Нативное приложение WinGuard: локальный VPN-файрвол, per-app правила, DNS-фильтры, аудит разрешений и журнал трафика. |
+
+Ниже описан полный функционал Windows-версии. Android-версия намеренно отличается: вместо Windows/macOS-системных твиков она использует мобильную модель `VpnService` и локальную атрибуцию трафика по приложениям.
+
+## ✨ Возможности Windows-версии
 
 | Модуль | Что делает |
 |---|---|
@@ -59,11 +69,32 @@
 
 ## 📦 Установка
 
+### Windows
+
 Скачайте **`FreekTweak_1.0.1_x64-setup.exe`** из раздела [Releases](../../releases) и установите — WebView2 встроен в установщик, интернет не нужен.
 
 Приложение запрашивает **права администратора** (UAC) — без них файрвол, службы и политики не работают.
 
 > Всё остальное — из коробки Windows: файрвол через WFP, службы, задачи, hosts, реестр. Для обхода DPI нужны бинарники zapret/ByeDPI — кнопка «Скачать» на вкладке «Обход» (интернет один раз) или вручную в `tools\`.
+
+### Android
+
+Установите universal или ABI-specific APK из релиза/каталога `winguard-android/dist/`:
+
+- `app-universal-release.apk` — один APK для всех поддерживаемых архитектур;
+- `app-arm64-v8a-release.apk` — большинство современных телефонов;
+- `app-armeabi-v7a-release.apk`, `app-x86-release.apk`, `app-x86_64-release.apk` — старые ARM и x86 устройства/эмуляторы.
+
+При первом запуске Android покажет системный запрос на разрешение VPN. Трафик не уходит на внешний сервер: локальный SOCKS relay работает внутри приложения на `127.0.0.1`, а исходящие сокеты проходят через `VpnService.protect()`.
+
+### macOS
+
+macOS-версия собирается только на macOS:
+
+```sh
+cd winguard-mac
+./build.sh
+```
 
 ---
 
@@ -83,31 +114,55 @@
 
 ## 🏗 Сборка
 
-Нужен только **[Rust](https://rustup.rs)** — Node не требуется.
+На Windows используется единый интерактивный launcher:
 
 ```bat
 build.bat
 ```
 
-Результат:
-- `src-tauri\target\release\FreekTweak.exe` — портабельный exe
-- `src-tauri\target\release\bundle\nsis\FreekTweak_1.0.0_x64-setup.exe` — установщик
+Можно выбрать цель без меню и сразу указать версию:
+
+```bat
+build.bat windows 1.1.0
+build.bat android 1.1.0
+build.bat macos 1.1.0
+build.bat all 1.1.0
+```
+
+Если версию не указывать, используется текущая версия из конфигов. При указании `X.Y.Z` она синхронно записывается в Windows/macOS Tauri-конфиги и Android `versionName`. Android `versionCode` вычисляется детерминированно:
+
+```text
+major * 10000 + minor * 100 + patch
+```
+
+Ограничения целей:
+
+- Windows build требует Rust/cargo и Tauri CLI; Node не нужен;
+- Android build требует Android SDK + NDK + JDK (подходит JBR из Android Studio);
+- macOS `.app/.dmg` нельзя собрать на Windows — на Windows цель пропускается с пояснением, а на Mac нужно запустить `winguard-mac/build.sh`.
+
+Результаты:
+
+- Windows: `src-tauri\target\release\bundle\nsis\`;
+- Android: `winguard-android\dist\` — universal APK и отдельные APK для `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`;
+- macOS: output создаётся сборочным скриптом `winguard-mac` на macOS.
 
 ### Структура
 
 ```
-src/                    фронтенд (index.html, app.js, web.js, icons.js,
-                          style.css, theme.js, локали ru/en)
-src-tauri/
-  src/main.rs           ~35 Tauri-команд, трей, single-instance
+src/                    фронтенд Windows-версии (HTML/CSS/JS, локали ru/en)
+src-tauri/              Rust + Tauri core Windows-версии
   src/core/             firewall, monitor, privacy, defender, bypass,
                         cleaner, autorun, watch, updater, hosts, debugger,
                         events, stats, icons, rdns, geoip, fileinfo, settings…
-  lists/                hosts-списки (telemetry, ads, trackers, aggressive)
-                        + geoip4.bin — база IPv4→страна
-  icons/                иконка приложения (ico + png)
-  tauri.conf.json       конфиг (productName, identifier, бандл)
-tools/                  бинарники zapret/ByeDPI (скачиваются из приложения)
+  lists/                hosts-списки + geoip4.bin
+winguard-mac/           отдельный macOS-порт
+winguard-android/       нативное Android-приложение, Gradle/NDK проект
+  app/src/main/jni/     vendored hev-socks5-tunnel + attribution patch
+  app/src/main/java/    VpnService, локальный relay, firewall UI
+tools/                  build/version scripts; сюда также могут скачиваться
+                        внешние zapret/ByeDPI binaries (они не коммитятся)
+build.bat               единый выбор цели и версии сборки
 ```
 
 ---
@@ -118,3 +173,41 @@ tools/                  бинарники zapret/ByeDPI (скачиваются
 - zapret не работает из путей с кириллицей — держите `tools\` в пути латиницей.
 - Отключение Defender временное до перезагрузки при включённой Tamper Protection — выключите её вручную для постоянного эффекта.
 - Журнал событий очищается кнопкой или авто-ротацией (~1500 последних записей).
+
+---
+
+## 📱 Android-архитектура
+
+Android build — это не заворачивание desktop UI в WebView, а отдельное нативное приложение:
+
+```text
+Android apps
+  → VpnService TUN interface
+  → native hev-socks5-tunnel / lwIP
+  → authenticated loopback SOCKS relay внутри приложения
+  → getConnectionOwnerUid(protocol, source, originalDestination)
+  → per-app firewall + domain blocklists
+  → upstream socket через VpnService.protect()
+```
+
+Почему minSdk 29: до Android 10 unrooted-приложение не может надёжно сопоставить VPN-поток
+с UID исходного приложения. Начиная с API 29 система предоставляет
+`ConnectivityManager.getConnectionOwnerUid`.
+
+Особенности и ограничения:
+
+- relay слушает только `127.0.0.1`, использует случайный порт и случайные per-session credentials;
+- UDP поддерживается через hev UDP-in-TCP режим;
+- DNS-запросы проходят через mapped-DNS, поэтому фильтр видит домены даже когда приложение затем подключается по IP;
+- приложения со своим DoH/DoT могут обходить доменную фильтрацию, но per-app правила продолжают действовать;
+- blocking применяется к новым соединениям; для немедленного сброса старых потоков перезапустите защиту;
+- локальный формат атрибуции описан в `winguard-android/SOCKS5_ATTRIBUTION.md`.
+
+Release APK подписывается локальным ключом `winguard-android/.keystore/local-release.jks`,
+который генерируется на машине сборки и не должен попадать в репозиторий. Для публикации
+замените его своим production keystore или задайте переменные `WINGUARD_STORE_PASSWORD`,
+`WINGUARD_KEY_PASSWORD`, `WINGUARD_KEY_ALIAS`.
+
+Проверено сборкой `assembleRelease`, `validateSigningRelease`, `apksigner verify` и smoke-тестом
+на эмуляторе Android API 37 x86_64: VPN interface поднимается, native library загружается,
+TCP/UDP трафик проходит и атрибутируется к реальным приложениям.

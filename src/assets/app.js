@@ -1340,6 +1340,7 @@ views.events = async (root) => {
         (!needle ||
           e.process.toLowerCase().includes(needle) ||
           e.remote.toLowerCase().includes(needle) ||
+          (e.host || "").toLowerCase().includes(needle) ||
           e.path.toLowerCase().includes(needle) ||
           e.detail.toLowerCase().includes(needle))
     );
@@ -1362,7 +1363,7 @@ views.events = async (root) => {
             <div class="ev-pname" title="${esc(e.path)}">${esc(e.process || "—")}</div>
             ${e.pid ? `<div class="ev-ppid mono">PID ${e.pid}</div>` : ""}
           </div></div></td>
-          <td class="mono"><span class="ep-cell">${flagBadge(e.remote)}<span>${esc(e.remote || "—")}</span></span></td>
+          <td class="mono"><span class="ep-cell">${flagBadge(e.remote)}<span>${esc(e.remote || "—")}</span></span>${e.host ? `<div class="host" title="${esc(e.host)}">${esc(e.host)}</div>` : ""}</td>
           <td class="hint">${esc(e.detail || "")}</td>
           <td style="width:38px">${canWeb ? `<button class="icon-btn xs" data-evweb="${idx}" title="${t("mon.web")}">${ico("web")}</button>` : ""}</td>
         </tr>`;
