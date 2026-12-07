@@ -43,6 +43,13 @@ if errorlevel 1 (
 
 echo  [FreekTweak] Building release ^(this takes a few minutes the first time^)...
 cd /d "%~dp0src-tauri"
+
+REM Scrub developer-machine paths out of the binary so shipped builds carry
+REM no personal metadata: panic locations use remapped paths (C:\Users\*
+REM becomes "freek") and the PE debug record stores a bare PDB name instead
+REM of the absolute path to the build folder.
+set "RUSTFLAGS=--remap-path-prefix=%USERPROFILE%=freek -C link-arg=/PDBALTPATH:freektweak.pdb"
+
 cargo tauri build
 if errorlevel 1 (
   echo  [ERROR] Build failed.

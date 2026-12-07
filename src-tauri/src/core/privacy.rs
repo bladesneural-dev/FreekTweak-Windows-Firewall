@@ -233,7 +233,11 @@ pub fn list() -> Vec<Tweak> {
 pub fn set(id: &str, on: bool) -> CoreResult<()> {
     for e in catalogue() {
         if e.id == id {
-            return e.apply(on);
+            let r = e.apply(on);
+            if r.is_ok() {
+                super::watch::note_internal_change();
+            }
+            return r;
         }
     }
     Err(super::CoreError::Other(format!("unknown tweak: {id}")))
@@ -248,6 +252,9 @@ pub fn apply_recommended() -> Vec<(String, bool)> {
         }
         let ok = e.apply(true).is_ok();
         results.push((e.id.to_string(), ok));
+    }
+    if results.iter().any(|(_, ok)| *ok) {
+        super::watch::note_internal_change();
     }
     results
 }

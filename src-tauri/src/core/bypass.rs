@@ -346,19 +346,206 @@ pub fn open_dir() {
 
 // ---------- start / stop ----------------------------------------------------
 
+/// Lift the real `winws` invocation out of a strategy .bat so we can spawn it
+/// ourselves. The stock scripts launch winws through `start "title" /min`,
+/// which always creates a minimized conhost window parked in the taskbar —
+/// the window cannot be hidden or sent to tray. Spawning winws directly with
+/// CREATE_NO_WINDOW+DETACHED gets rid of that window entirely *and* gives us
+/// the true PID for reliable stopping.
+///
+/// Returns the expanded argument tail of every launch line, or None when the
+/// script is too clever to parse (caller then falls back to running the bat).
+#[cfg(windows)]
+fn winws_args_from_bat(bat: &Path) -> Option<Vec<String>> {
+    use std::collections::HashMap;
+    let raw = std::fs::read(bat).ok()?;
+    let text = String::from_utf8_lossy(&raw);
+
+    // cmd line continuations: a trailing `^` glues the next line on.
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for l in text.lines() {
+        let t = l.trim_end();
+        if t.ends_with('^') {
+            cur.push_str(&t[..t.len() - 1]);
+            cur.push(' ');
+        } else {
+            cur.push_str(t);
+            lines.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.trim().is_empty() {
+        lines.push(cur);
+    }
+
+    // Variables: `set "VAR=value"` / `set VAR=value`, plus cmd's own %~dp0/%~n0
+    // which zapret's BIN/LISTS vars are built on. cmd vars are case-insensitive.
+    let mut vars: HashMap<String, String> = HashMap::new();
+    let dir = bat.parent()?;
+    let dir_s = format!("{}\\", dir.to_string_lossy().trim_end_matches('\\'));
+    vars.insert("~dp0".into(), dir_s.clone());
+    vars.insert("bin".into(), format!("{dir_s}bin\\"));
+    vars.insert("lists".into(), format!("{dir_s}lists\\"));
+    vars.insert("~n0".into(), bat.file_stem()?.to_string_lossy().to_string());
+    for l in &lines {
+        let t = l.trim_start();
+        if !t.to_ascii_lowercase().starts_with("set ") {
+            continue;
+        }
+        let body = &t[4..];
+        let pair = if body.trim_start().starts_with('"') {
+            body.trim_start()[1..].split('"').next().unwrap_or("")
+        } else {
+            body.split('&').next().unwrap_or("").trim_end()
+        };
+        if let Some((k, v)) = pair.split_once('=') {
+            vars.insert(k.trim().to_lowercase(), v.to_string());
+        }
+    }
+
+    let expand = |s: &str| -> String {
+        let mut out = String::with_capacity(s.len());
+        let mut rest = s;
+        while let Some(i) = rest.find('%') {
+            out.push_str(&rest[..i]);
+            match rest[i + 1..].find('%') {
+                Some(j) => {
+                    let name = rest[i + 1..i + 1 + j].to_lowercase();
+                    match vars.get(&name) {
+                        Some(v) => out.push_str(v),
+                        None => out.push_str(&rest[i..i + 2 + j]), // keep literal
+                    }
+                    rest = &rest[i + 2 + j..];
+                }
+                None => {
+                    out.push_str(&rest[i..]);
+                    rest = "";
+                }
+            }
+        }
+        out.push_str(rest);
+        out
+    };
+
+    let mut launches = Vec::new();
+    for l in &lines {
+        let lt = l.trim_start().to_ascii_lowercase();
+        // skip assignments, comments, echoes and control lines
+        if lt.starts_with("set ")
+            || lt.starts_with("rem ")
+            || lt.starts_with("::")
+            || lt.starts_with("echo ")
+            || lt.starts_with('@')
+            || lt.starts_with("if ")
+            || lt.starts_with("sc ")
+            || lt.starts_with("tasklist")
+        {
+            continue;
+        }
+        let ex = expand(l);
+        let low = ex.to_ascii_lowercase();
+        let Some(ws) = low.find("winws") else { continue };
+        let Some(eoff) = low[ws..].find(".exe") else { continue };
+        let mut we = ws + eoff + 4;
+        // a quoted exe path leaves a closing `"` right after .exe — drop it
+        if ex.as_bytes().get(we) == Some(&b'"') {
+            we += 1;
+        }
+
+        // the winws token must be the *command* — at line start, after
+        // `start ...` options, or after `&`/`&&` command separators
+        let bytes = ex.as_bytes();
+        let mut ts = ws;
+        while ts > 0 && !matches!(bytes[ts - 1], b' ' | b'&' | b'|') {
+            ts -= 1;
+        }
+        let prefix = ex[..ts].trim().to_ascii_lowercase();
+        let ok = prefix.is_empty() || prefix.starts_with("start") || prefix.ends_with('&');
+        if !ok {
+            continue;
+        }
+
+        let args = ex[we..].split('&').next().unwrap_or("").trim().to_string();
+        if args.is_empty() {
+            continue;
+        }
+        if args.contains('%') {
+            return None; // unresolved variables — safer to run the bat
+        }
+        launches.push(args);
+    }
+    if launches.is_empty() {
+        None
+    } else {
+        Some(launches)
+    }
+}
+
+/// Spawn `winws*.exe` fully hidden: no console, new process group, detached.
+/// We keep the child's real PID so Stop kills exactly what we started.
+#[cfg(windows)]
+fn spawn_winws_hidden(exe: &Path, args: &str, dir: &Path) -> Result<std::process::Child, String> {
+    use std::os::windows::process::CommandExt;
+    let mut c = Command::new(exe);
+    c.current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        // raw_arg passes the bat's argument tail verbatim — cmd-style quotes
+        // inside it stay intact instead of being re-tokenized by std.
+        .raw_arg(args)
+        // CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        .creation_flags(0x0800_0000 | 0x0000_0008 | 0x0000_0200);
+    c.spawn().map_err(|e| e.to_string())
+}
+
 pub fn start_zapret(bat: &str) -> Result<(), String> {
     let p = bat_path(bat).ok_or_else(|| format!("strategy not found: {bat}"))?;
-    if find_any(&WINWS_IMAGES).is_none() {
-        return Err("winws*.exe not found — install tools first".into());
-    }
+    let exe = find_any(&WINWS_IMAGES)
+        .ok_or_else(|| "winws*.exe not found — install tools first".to_string())?;
     stop_internal();
     let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
-    // cmd parses its `/c` tail from the *raw* command line, where the
-    // C-runtime quoting (\") stays literal — a quoted bat path never survives
-    // that path (verified: `"general (ALT).bat"` is split into garbage).
-    // Instead we feed `call "<bat>"` to a hidden cmd via stdin, where cmd
-    // does its own parsing. The script cd's to %~dp0 and launches winws
-    // through `start /min` itself.
+
+    #[cfg(windows)]
+    if let Some(launches) = winws_args_from_bat(&p) {
+        let mut first_pid = 0u32;
+        let mut spawned = 0u32;
+        for args in &launches {
+            match spawn_winws_hidden(&exe, args, &dir) {
+                Ok(child) => {
+                    spawned += 1;
+                    if first_pid == 0 {
+                        first_pid = child.id();
+                    }
+                }
+                Err(e) if spawned == 0 => return Err(e),
+                Err(_) => break,
+            }
+        }
+        if spawned > 0 {
+            save_state(&State {
+                engine: "zapret".into(),
+                pid: first_pid,
+                detail: bat.to_string(),
+                proxy: false,
+            });
+            super::events::log(
+                "engine",
+                "winws",
+                first_pid,
+                "",
+                "",
+                &format!("zapret started (hidden): {bat}"),
+            );
+            return Ok(());
+        }
+    }
+
+    // Fallback for unparseable scripts: feed `call "<bat>"` to a hidden cmd
+    // via stdin (cmd parses its own quoting — a `/c` tail with a quoted path
+    // gets split into garbage). The bat itself does `start /min`, so a
+    // minimized console window remains in the taskbar — that is exactly the
+    // cosmetic wart the direct path above avoids.
     let mut c = Command::new("cmd");
     c.args(["/q", "/d"])
         .current_dir(&dir)
@@ -465,6 +652,7 @@ pub fn set_proxy(on: bool, addr: &str) -> Result<(), String> {
     st.proxy = on;
     save_state(&st);
     notify_proxy_change();
+    super::watch::note_internal_change();
     Ok(())
 }
 

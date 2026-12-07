@@ -25,6 +25,7 @@ pub struct Counters {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppStat {
+    pub pid: u32,
     pub process: String,
     pub path: String,
     pub established: u32,
@@ -36,10 +37,15 @@ pub struct AppStat {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NetEvent {
-    pub kind: String, // "new_app" | "new_connection"
+    /// "new_app" | "new_connection" | any watcher alert id
+    /// (hosts_change, autorun_change, net_device, update_available, …)
+    pub kind: String,
+    pub pid: u32,
     pub process: String,
     pub path: String,
     pub remote: String,
+    /// Human-readable detail for non-network kinds.
+    pub detail: String,
     pub ts: u64,
 }
 
@@ -52,6 +58,9 @@ struct Cache {
     seen_conns: HashSet<String>,
     first_seen: HashMap<String, u64>,
     events: VecDeque<NetEvent>,
+    /// First conn scan only seeds the seen-sets — whatever was already online
+    /// at app start is baseline, not a "new" event worth alerting about.
+    baseline_done: bool,
     started: bool,
 }
 
@@ -67,6 +76,7 @@ fn cache() -> &'static Mutex<Cache> {
             seen_conns: HashSet::new(),
             first_seen: HashMap::new(),
             events: VecDeque::new(),
+            baseline_done: false,
             started: false,
         })
     })
@@ -115,6 +125,7 @@ fn aggregate(conns: &[Connection], first_seen: &mut HashMap<String, u64>) -> Vec
         let key = if c.process.is_empty() { format!("PID {}", c.pid) } else { c.process.clone() };
         let fs = *first_seen.entry(key.clone()).or_insert_with(now_secs);
         let e = by.entry(key.clone()).or_insert_with(|| AppStat {
+            pid: c.pid,
             process: key.clone(),
             path: c.path.clone(),
             established: 0,
@@ -123,6 +134,9 @@ fn aggregate(conns: &[Connection], first_seen: &mut HashMap<String, u64>) -> Vec
             first_seen: fs,
             active: false,
         });
+        if e.pid == 0 && c.pid != 0 {
+            e.pid = c.pid;
+        }
         e.total += 1;
         if c.state == "ESTABLISHED" {
             e.established += 1;
@@ -144,6 +158,24 @@ fn aggregate(conns: &[Connection], first_seen: &mut HashMap<String, u64>) -> Vec
 }
 
 fn detect_events(conns: &[Connection], c: &mut Cache) {
+    // First scan: record what is already connected without raising events —
+    // otherwise every launch would flood the user with "new app" alerts for
+    // connections that existed long before the app started.
+    if !c.baseline_done {
+        for conn in conns {
+            if conn.state != "ESTABLISHED" {
+                continue;
+            }
+            if conn.remote.starts_with("127.") || conn.remote.starts_with("0.0.0.0") {
+                continue;
+            }
+            c.seen_apps.insert(conn.process.clone());
+            c.seen_conns
+                .insert(format!("{}|{}", conn.process, conn.remote));
+        }
+        c.baseline_done = true;
+        return;
+    }
     for conn in conns {
         if conn.state != "ESTABLISHED" {
             continue;
@@ -159,9 +191,11 @@ fn detect_events(conns: &[Connection], c: &mut Cache) {
             c.seen_apps.insert(app_key.clone());
             c.events.push_back(NetEvent {
                 kind: "new_app".to_string(),
+                pid: conn.pid,
                 process: conn.process.clone(),
                 path: conn.path.clone(),
                 remote: conn.remote.clone(),
+                detail: String::new(),
                 ts: now_secs(),
             });
             super::events::log(
@@ -175,9 +209,11 @@ fn detect_events(conns: &[Connection], c: &mut Cache) {
         } else if new_conn {
             c.events.push_back(NetEvent {
                 kind: "new_connection".to_string(),
+                pid: conn.pid,
                 process: conn.process.clone(),
                 path: conn.path.clone(),
                 remote: conn.remote.clone(),
+                detail: String::new(),
                 ts: now_secs(),
             });
             super::events::log(
@@ -263,6 +299,25 @@ pub fn drain_events() -> Vec<NetEvent> {
     g.events.drain(..).collect()
 }
 
+/// Inject an event into the notification queue — used by the background
+/// watcher for system changes (hosts, autoruns, devices, updates, …).
+pub fn push_event(kind: &str, subject: &str, remote: &str, detail: &str) {
+    ensure_started();
+    let mut g = cache().lock().unwrap();
+    g.events.push_back(NetEvent {
+        kind: kind.to_string(),
+        pid: 0,
+        process: subject.to_string(),
+        path: String::new(),
+        remote: remote.to_string(),
+        detail: detail.to_string(),
+        ts: now_secs(),
+    });
+    while g.events.len() > 200 {
+        g.events.pop_front();
+    }
+}
+
 // ---------- Process-grouped connection detail (GlassWire-style) --------------
 
 #[derive(Debug, Clone, Serialize)]
@@ -274,6 +329,7 @@ pub struct ConnRow {
     pub remote: String,     // "ip:port" or "" for bound UDP sockets
     pub host: String,       // reverse-DNS name of remote IP, when resolved
     pub service: String,    // well-known service name for the remote port
+    pub cc: String,         // ISO-3166 alpha-2 country code or "LAN"
     pub flags: Vec<String>, // "lan" | "loopback" | "dns" | "bcast" | "port"
 }
 
@@ -373,9 +429,15 @@ pub fn conn_detail() -> Vec<ProcGroup> {
     ) -> &'a mut ProcGroup {
         let key = format!("{}|{}", pid, name);
         groups.entry(key).or_insert_with(|| {
+            // Only whole-app rules count — a per-endpoint rule does not make
+            // the app itself "blocked".
             let (bo, bi) = rules
                 .iter()
-                .find(|r| !path.is_empty() && r.path.eq_ignore_ascii_case(&path))
+                .find(|r| {
+                    !path.is_empty()
+                        && r.remote_ip.is_none()
+                        && r.path.eq_ignore_ascii_case(&path)
+                })
                 .map(|r| (r.block_out, r.block_in))
                 .unwrap_or((false, false));
             ProcGroup {
@@ -437,6 +499,7 @@ pub fn conn_detail() -> Vec<ProcGroup> {
             },
             host: host.unwrap_or_default(),
             service: service_name(rport).to_string(),
+            cc: String::new(),
             flags,
         });
     }
@@ -464,13 +527,37 @@ pub fn conn_detail() -> Vec<ProcGroup> {
             remote: String::new(),
             host: String::new(),
             service: service_name(u.local_port).to_string(),
+            cc: String::new(),
             flags,
         });
         g.listening += 1;
     }
 
     let mut v: Vec<ProcGroup> = groups.into_values().collect();
+    let mut remote_ips: Vec<String> = Vec::new();
+    for g in &v {
+        for r in &g.conns {
+            if !r.remote.is_empty() {
+                let (ip, _) = split_ep(&r.remote);
+                if !ip.is_empty() {
+                    remote_ips.push(ip);
+                }
+            }
+        }
+    }
+    remote_ips.sort();
+    remote_ips.dedup();
+    let cc_map = super::geoip::resolve(&remote_ips);
+
     for g in &mut v {
+        for r in &mut g.conns {
+            if !r.remote.is_empty() {
+                let (ip, _) = split_ep(&r.remote);
+                if let Some(cc) = cc_map.get(&ip) {
+                    r.cc = cc.clone();
+                }
+            }
+        }
         // Most informative rows first inside each process.
         g.conns.sort_by(|a, b| {
             let rank = |r: &ConnRow| match (r.state.as_str(), r.direction.as_str()) {
@@ -489,4 +576,442 @@ pub fn conn_detail() -> Vec<ProcGroup> {
             .then(a.name.cmp(&b.name))
     });
     v
+}
+
+// ---------- Connection Web ("Паутина") per-program aggregator ----------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WebNode {
+    pub ip: String,
+    pub ports: Vec<u16>,
+    pub protos: Vec<String>,
+    pub services: Vec<String>,
+    pub host: String,
+    pub sni: Vec<String>,
+    pub cc: String,
+    pub state: String,     // "ESTABLISHED" | "ACTIVE" | "HISTORY" | "BLOCKED"
+    pub direction: String, // "out" | "in" | "both"
+    pub live_count: u32,
+    pub hist_count: u32,
+    pub bytes: u64,
+    pub last_ts: u64,
+    pub blocked: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ListenerPort {
+    pub proto: String,
+    pub local: String,
+    pub service: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WebDetail {
+    pub name: String,
+    pub path: String,
+    pub desc: String,
+    pub publisher: String,
+    pub pids: Vec<u32>,
+    pub running: bool,
+    pub established: u32,
+    pub total_live: u32,
+    pub block_out: bool,
+    pub block_in: bool,
+    pub listeners: Vec<ListenerPort>,
+    pub nodes: Vec<WebNode>,
+}
+
+fn push_uniq<T: PartialEq>(v: &mut Vec<T>, item: T, cap: usize) {
+    if v.len() < cap && !v.contains(&item) {
+        v.push(item);
+    }
+}
+
+/// Comprehensive topology snapshot for a program/process: merges live TCP/UDP
+/// sockets across all matching PIDs, session `app_stats`, persistent `events`,
+/// captured `debugger` SNI/HTTP/DNS metadata, `fileinfo` description/publisher,
+/// and active `firewall` rules (whole-app + per-endpoint).
+pub fn proc_web(pid: Option<u32>, name: Option<String>, path: Option<String>) -> WebDetail {
+    let q_pid = pid.unwrap_or(0);
+    let mut q_name = name.unwrap_or_default().trim().to_string();
+    let mut q_path = path.unwrap_or_default().trim().to_string();
+
+    let groups = conn_detail();
+    let stats = app_stats();
+
+    // Resolve missing name/path from live groups or session stats first.
+    if q_path.is_empty() {
+        if let Some(g) = groups
+            .iter()
+            .find(|g| (q_pid != 0 && g.pid == q_pid) || (!q_name.is_empty() && g.name.eq_ignore_ascii_case(&q_name)))
+        {
+            if !g.path.is_empty() {
+                q_path = g.path.clone();
+            }
+            if q_name.is_empty() {
+                q_name = g.name.clone();
+            }
+        } else if let Some(s) = stats
+            .iter()
+            .find(|s| !q_name.is_empty() && s.process.eq_ignore_ascii_case(&q_name))
+        {
+            if !s.path.is_empty() {
+                q_path = s.path.clone();
+            }
+        }
+    }
+    if q_name.is_empty() && !q_path.is_empty() {
+        q_name = std::path::Path::new(&q_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&q_path)
+            .to_string();
+    }
+
+    fn matches_proc(
+        q_pid: u32,
+        q_name: &str,
+        q_path: &str,
+        p_pid: u32,
+        p_name: &str,
+        p_path: &str,
+    ) -> bool {
+        if !q_path.is_empty() && !p_path.is_empty() {
+            return p_path.eq_ignore_ascii_case(q_path);
+        }
+        if !q_name.is_empty() && !p_name.is_empty() && p_name.eq_ignore_ascii_case(q_name) {
+            return true;
+        }
+        q_pid != 0 && p_pid == q_pid
+    }
+
+    // Check pid_map in case the process is running without open sockets.
+    let pids_map = pid_map();
+    let mut pids: Vec<u32> = Vec::new();
+    for (&kpid, (pname, ppath)) in &pids_map {
+        if matches_proc(q_pid, &q_name, &q_path, kpid, pname, ppath) {
+            if q_path.is_empty() && !ppath.is_empty() {
+                q_path = ppath.clone();
+            }
+            if q_name.is_empty() && !pname.is_empty() {
+                q_name = pname.clone();
+            }
+            push_uniq(&mut pids, kpid, 32);
+        }
+    }
+
+    let rules = super::firewall::list_rules().unwrap_or_default();
+    let mut block_out = false;
+    let mut block_in = false;
+    let mut blocked_ips: HashSet<String> = HashSet::new();
+    if !q_path.is_empty() {
+        for r in &rules {
+            if r.path.eq_ignore_ascii_case(&q_path) {
+                if let Some(ip) = &r.remote_ip {
+                    if r.block_out || r.block_in {
+                        blocked_ips.insert(ip.clone());
+                    }
+                } else {
+                    block_out |= r.block_out;
+                    block_in |= r.block_in;
+                }
+            }
+        }
+    }
+
+    let mut nodes_map: HashMap<String, WebNode> = HashMap::new();
+    let mut listeners: Vec<ListenerPort> = Vec::new();
+    let mut established = 0u32;
+    let mut total_live = 0u32;
+    let now = now_secs();
+
+    let upsert = |map: &mut HashMap<String, WebNode>, ip: &str, blocked_set: &HashSet<String>| -> Option<()> {
+        if ip.is_empty() || ip == "0.0.0.0" || ip.starts_with("127.") || ip == "::" || ip == "::1" {
+            return None;
+        }
+        map.entry(ip.to_string()).or_insert_with(|| WebNode {
+            ip: ip.to_string(),
+            ports: Vec::new(),
+            protos: Vec::new(),
+            services: Vec::new(),
+            host: String::new(),
+            sni: Vec::new(),
+            cc: String::new(),
+            state: "HISTORY".to_string(),
+            direction: String::new(),
+            live_count: 0,
+            hist_count: 0,
+            bytes: 0,
+            last_ts: 0,
+            blocked: blocked_set.contains(ip),
+        });
+        Some(())
+    };
+
+    // 1. Live connections
+    for g in &groups {
+        if !matches_proc(q_pid, &q_name, &q_path, g.pid, &g.name, &g.path) {
+            continue;
+        }
+        push_uniq(&mut pids, g.pid, 32);
+        if q_path.is_empty() && !g.path.is_empty() {
+            q_path = g.path.clone();
+        }
+        if q_name.is_empty() && !g.name.is_empty() {
+            q_name = g.name.clone();
+        }
+        for c in &g.conns {
+            if c.direction == "listen" || c.state == "LISTENING" || c.state == "BOUND" {
+                if listeners.len() < 24 && !listeners.iter().any(|l| l.proto == c.proto && l.local == c.local) {
+                    listeners.push(ListenerPort {
+                        proto: c.proto.clone(),
+                        local: c.local.clone(),
+                        service: c.service.clone(),
+                    });
+                }
+                continue;
+            }
+            let (rip, rport) = split_ep(&c.remote);
+            if upsert(&mut nodes_map, &rip, &blocked_ips).is_none() {
+                continue;
+            }
+            total_live += 1;
+            if c.state == "ESTABLISHED" {
+                established += 1;
+            }
+            let n = nodes_map.get_mut(&rip).unwrap();
+            n.live_count += 1;
+            n.last_ts = now;
+            if rport > 0 {
+                push_uniq(&mut n.ports, rport, 12);
+            }
+            push_uniq(&mut n.protos, c.proto.clone(), 4);
+            if !c.service.is_empty() {
+                push_uniq(&mut n.services, c.service.clone(), 6);
+            }
+            if n.host.is_empty() && !c.host.is_empty() {
+                n.host = c.host.clone();
+            }
+            if c.state == "ESTABLISHED" {
+                n.state = "ESTABLISHED".to_string();
+            } else if n.state != "ESTABLISHED" {
+                n.state = c.state.clone();
+            }
+            let d = if c.direction == "in" { "in" } else { "out" };
+            if n.direction.is_empty() {
+                n.direction = d.to_string();
+            } else if n.direction != d {
+                n.direction = "both".to_string();
+            }
+        }
+    }
+
+    // 2. Session app_stats remotes (catches recently closed sockets)
+    for s in &stats {
+        if !matches_proc(q_pid, &q_name, &q_path, s.pid, &s.process, &s.path) {
+            continue;
+        }
+        for r in &s.remotes {
+            let (rip, rport) = split_ep(r);
+            if upsert(&mut nodes_map, &rip, &blocked_ips).is_none() {
+                continue;
+            }
+            let n = nodes_map.get_mut(&rip).unwrap();
+            if n.live_count == 0 {
+                n.hist_count = n.hist_count.max(1);
+            }
+            if rport > 0 {
+                push_uniq(&mut n.ports, rport, 12);
+            }
+            let svc = service_name(rport);
+            if !svc.is_empty() {
+                push_uniq(&mut n.services, svc.to_string(), 6);
+            }
+            if n.host.is_empty() {
+                if let Some(h) = super::rdns::lookup(&rip) {
+                    n.host = h;
+                }
+            }
+            if n.direction.is_empty() {
+                n.direction = "out".to_string();
+            }
+        }
+    }
+
+    // 3. Persistent event journal (survives process exit & app restarts)
+    for ev in super::events::list(600) {
+        if !matches_proc(q_pid, &q_name, &q_path, ev.pid, &ev.process, &ev.path) {
+            continue;
+        }
+        if q_path.is_empty() && !ev.path.is_empty() {
+            q_path = ev.path.clone();
+        }
+        if q_name.is_empty() && !ev.process.is_empty() {
+            q_name = ev.process.clone();
+        }
+        if ev.remote.is_empty() {
+            continue;
+        }
+        let (rip, rport) = split_ep(&ev.remote);
+        if upsert(&mut nodes_map, &rip, &blocked_ips).is_none() {
+            continue;
+        }
+        let n = nodes_map.get_mut(&rip).unwrap();
+        n.hist_count += 1;
+        n.last_ts = n.last_ts.max(ev.ts);
+        if rport > 0 {
+            push_uniq(&mut n.ports, rport, 12);
+        }
+        let svc = service_name(rport);
+        if !svc.is_empty() {
+            push_uniq(&mut n.services, svc.to_string(), 6);
+        }
+        if n.host.is_empty() && !ev.host.is_empty() {
+            n.host = ev.host;
+        }
+        if n.direction.is_empty() {
+            n.direction = "out".to_string();
+        }
+    }
+
+    // 4. Packet debugger enrichment (SNI, HTTP Host, DNS, byte counts)
+    for pkt in super::debugger::packets() {
+        if pkt.proto == "ERR" || pkt.proto == "SYS" {
+            continue;
+        }
+        if !matches_proc(q_pid, &q_name, &q_path, pkt.pid, &pkt.process, &pkt.path) {
+            continue;
+        }
+        let remote_ep = if pkt.direction == "out" { &pkt.dst } else { &pkt.src };
+        let (rip, rport) = split_ep(remote_ep);
+        if upsert(&mut nodes_map, &rip, &blocked_ips).is_none() {
+            continue;
+        }
+        let n = nodes_map.get_mut(&rip).unwrap();
+        n.bytes += pkt.size as u64;
+        n.hist_count += 1;
+        n.last_ts = n.last_ts.max(pkt.ts);
+        if rport > 0 {
+            push_uniq(&mut n.ports, rport, 12);
+        }
+        push_uniq(&mut n.protos, pkt.proto.clone(), 4);
+        if !pkt.info.is_empty() {
+            let clean = pkt
+                .info
+                .strip_prefix("TLS → ")
+                .or_else(|| pkt.info.strip_prefix("query → "))
+                .unwrap_or(&pkt.info)
+                .to_string();
+            push_uniq(&mut n.sni, clean.clone(), 5);
+            if n.host.is_empty() && !clean.contains(' ') {
+                n.host = clean;
+            }
+        }
+        let d = if pkt.direction == "in" { "in" } else { "out" };
+        if n.direction.is_empty() {
+            n.direction = d.to_string();
+        } else if n.direction != d {
+            n.direction = "both".to_string();
+        }
+    }
+
+    // 5. Explicit per-endpoint firewall rules (so blocked IPs remain visible & unblockable)
+    for bip in &blocked_ips {
+        if upsert(&mut nodes_map, bip, &blocked_ips).is_some() {
+            let n = nodes_map.get_mut(bip).unwrap();
+            n.blocked = true;
+            if n.live_count == 0 && n.state == "HISTORY" {
+                n.state = "BLOCKED".to_string();
+            }
+            if n.host.is_empty() {
+                if let Some(h) = super::rdns::lookup(bip) {
+                    n.host = h;
+                }
+            }
+        }
+    }
+
+    // Re-check firewall rules if q_path was discovered from events/stats above.
+    if !q_path.is_empty() && blocked_ips.is_empty() && !block_out && !block_in {
+        for r in &rules {
+            if r.path.eq_ignore_ascii_case(&q_path) {
+                if let Some(ip) = &r.remote_ip {
+                    if r.block_out || r.block_in {
+                        blocked_ips.insert(ip.clone());
+                        if let Some(n) = nodes_map.get_mut(ip) {
+                            n.blocked = true;
+                        }
+                    }
+                } else {
+                    block_out |= r.block_out;
+                    block_in |= r.block_in;
+                }
+            }
+        }
+    }
+
+    // Resolve GeoIP for all node IPs in one batch
+    let all_ips: Vec<String> = nodes_map.keys().cloned().collect();
+    let cc_map = super::geoip::resolve(&all_ips);
+
+    let mut nodes: Vec<WebNode> = nodes_map
+        .into_values()
+        .map(|mut n| {
+            n.ports.sort_unstable();
+            if let Some(cc) = cc_map.get(&n.ip) {
+                n.cc = cc.clone();
+            }
+            if n.host.is_empty() {
+                if let Some(h) = super::rdns::lookup(&n.ip) {
+                    n.host = h;
+                }
+            }
+            if n.direction.is_empty() {
+                n.direction = "out".to_string();
+            }
+            n
+        })
+        .collect();
+
+    nodes.sort_by(|a, b| {
+        let rank = |n: &WebNode| {
+            if n.state == "ESTABLISHED" {
+                0
+            } else if n.live_count > 0 {
+                1
+            } else if n.blocked {
+                2
+            } else {
+                3
+            }
+        };
+        rank(a)
+            .cmp(&rank(b))
+            .then(b.live_count.cmp(&a.live_count))
+            .then(b.last_ts.cmp(&a.last_ts))
+            .then(b.hist_count.cmp(&a.hist_count))
+            .then(a.ip.cmp(&b.ip))
+    });
+
+    pids.sort_unstable();
+    let (desc, publisher) = if !q_path.is_empty() {
+        super::fileinfo::describe(&q_path).unwrap_or_default()
+    } else {
+        (String::new(), String::new())
+    };
+
+    WebDetail {
+        name: if q_name.is_empty() { format!("PID {q_pid}") } else { q_name },
+        path: q_path,
+        desc,
+        publisher,
+        running: !pids.is_empty(),
+        pids,
+        established,
+        total_live,
+        block_out,
+        block_in,
+        listeners,
+        nodes,
+    }
 }

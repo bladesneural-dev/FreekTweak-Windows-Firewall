@@ -1,4 +1,7 @@
 // FreekTweak frontend. Talks to the Rust core through Tauri's invoke bridge.
+import { ico, flagSvg, countryName } from "./icons.js";
+import { initWeb, openWeb } from "./web.js";
+
 const TAURI = window.__TAURI__ || {};
 const invoke = TAURI.core ? TAURI.core.invoke : async () => { throw new Error("Tauri not available"); };
 const dialog = TAURI.dialog;
@@ -38,12 +41,16 @@ document.addEventListener("visibilitychange", () => {
 });
 
 let toastTimer = null;
-function toast(msg, kind = "ok") {
+function toast(msg, kind = "ok", onclick) {
   const el = document.getElementById("toast");
-  el.textContent = msg;
+  el.innerHTML = onclick
+    ? `<span class="toast-msg">${esc(msg)}</span><span class="toast-act">${ico("web")}</span>`
+    : `<span class="toast-msg">${esc(msg)}</span>`;
   el.className = `toast ${kind}`;
+  el.onclick = onclick ? () => { el.classList.add("hidden"); onclick(); } : null;
+  el.classList.toggle("clickable", !!onclick);
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), onclick ? 5200 : 2800);
 }
 
 async function call(cmd, args) {
@@ -60,13 +67,8 @@ async function call(cmd, args) {
   }
 }
 
-function stateClass(s) {
-  if (s === "on") return "ok";
-  if (s === "off") return "bad";
-  return "warn";
-}
 function esc(s) {
-  return String(s).replace(/[&<>"]/g, (c) =>
+  return String(s ?? "").replace(/[&<>"]/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])
   );
 }
@@ -85,9 +87,139 @@ function fmtBytes(b) {
   return `${(b / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
-// ---------- Live traffic graph (GlassWire-style) ----------
-const DL = { line: "#5b8cff", top: "rgba(91,140,255,0.42)", bot: "rgba(91,140,255,0.03)" };
-const UL = { line: "#e0459a", top: "rgba(224,69,154,0.38)", bot: "rgba(224,69,154,0.02)" };
+// ---------- Executable icons (race-free cache & monogram fallback) ----------
+const iconCache = new Map();    // exe path -> data url | null
+const iconInflight = new Map(); // exe path -> Promise<string | null>
+
+function hueOf(name) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
+  return h;
+}
+
+function getIconUrl(path) {
+  const v = path ? iconCache.get(path) : null;
+  return typeof v === "string" ? v : null;
+}
+
+function iconTag(path, name) {
+  const letter = esc(((name || "?").trim().charAt(0) || "?").toUpperCase());
+  const hue = hueOf(name || path || "?");
+  if (!path || iconCache.get(path) === null) {
+    return `<span class="proc-letter" style="--av-h:${hue}">${letter}</span>`;
+  }
+  const url = iconCache.get(path);
+  if (url) return `<img class="proc-ico" src="${url}" alt="">`;
+  return `<span class="proc-letter proc-slot" data-icon="${encodeURIComponent(path)}" style="--av-h:${hue}">${letter}</span>`;
+}
+
+function fetchIcon(path) {
+  if (!path) return Promise.resolve(null);
+  if (iconCache.has(path)) return Promise.resolve(iconCache.get(path));
+  if (iconInflight.has(path)) return iconInflight.get(path);
+  const p = invoke("proc_icon", { path })
+    .then((url) => {
+      const val = url || null;
+      iconCache.set(path, val);
+      iconInflight.delete(path);
+      const enc = encodeURIComponent(path);
+      document.querySelectorAll(`[data-icon="${enc}"]`).forEach((slot) => {
+        if (val) {
+          const img = document.createElement("img");
+          img.className = "proc-ico";
+          img.src = val;
+          img.alt = "";
+          slot.replaceWith(img);
+        } else {
+          slot.removeAttribute("data-icon");
+          slot.classList.remove("proc-slot");
+        }
+      });
+      return val;
+    })
+    .catch(() => {
+      iconCache.set(path, null);
+      iconInflight.delete(path);
+      return null;
+    });
+  iconInflight.set(path, p);
+  return p;
+}
+
+function fillIcons(root = document) {
+  const paths = new Set();
+  root.querySelectorAll("[data-icon]").forEach((el) => {
+    const path = decodeURIComponent(el.dataset.icon);
+    if (iconCache.has(path)) {
+      const val = iconCache.get(path);
+      if (val) {
+        const img = document.createElement("img");
+        img.className = "proc-ico";
+        img.src = val;
+        img.alt = "";
+        el.replaceWith(img);
+      } else {
+        el.removeAttribute("data-icon");
+      }
+    } else {
+      paths.add(path);
+    }
+  });
+  paths.forEach((p) => fetchIcon(p));
+}
+
+// ---------- GeoIP country cache (offline DB + optional online ip-api) --------
+const ccCache = new Map(); // ip -> "US" | "DE" | "LAN" | ""
+
+function seedCc(ip, cc) {
+  if (ip && cc) ccCache.set(ip.split(":")[0], cc);
+}
+
+async function ensureFlags(ips) {
+  const clean = [...new Set(ips.map((i) => (i || "").split(":")[0].trim()))].filter(
+    (i) => i && !i.startsWith("127.") && !i.startsWith("0.0.0") && i !== "::1"
+  );
+  const missing = clean.filter((i) => !ccCache.has(i));
+  if (!missing.length) return;
+  const got = await invoke("ip_flags", { ips: missing.slice(0, 120) }).catch(() => ({}));
+  missing.slice(0, 120).forEach((i) => ccCache.set(i, got[i] || ""));
+}
+
+function ccOf(ep) {
+  const ip = (ep || "").split(":")[0].trim();
+  return ccCache.get(ip) || "";
+}
+
+function flagBadge(ep, showCode = false, explicitCc = "") {
+  const cc = explicitCc || ccOf(ep);
+  return cc ? flagSvg(cc, LANG, showCode) : "";
+}
+
+function openEventWeb(e) {
+  if (!e || (!e.process && !e.path)) return render("events");
+  openWeb({
+    pid: e.pid || 0,
+    name: e.process,
+    path: e.path,
+    focusIp: e.remote ? e.remote.split(":")[0] : "",
+  });
+}
+
+// ---------- Live traffic graph (GlassWire-style, theme-aware) ----------------
+function graphPalette() {
+  const st = getComputedStyle(document.documentElement);
+  const accent = st.getPropertyValue("--accent").trim() || "#5b8cff";
+  const up = st.getPropertyValue("--up").trim() || "#e65fa8";
+  const light = document.documentElement.dataset.theme === "glacier";
+  return {
+    dl: { line: accent, top: light ? "rgba(59,111,224,0.28)" : "rgba(91,140,255,0.40)", bot: "rgba(91,140,255,0.02)" },
+    ul: { line: up, top: light ? "rgba(214,51,132,0.24)" : "rgba(230,95,168,0.34)", bot: "rgba(230,95,168,0.02)" },
+    grid: light ? "rgba(20,40,80,0.08)" : "rgba(255,255,255,0.05)",
+    label: light ? "rgba(74,88,120,0.75)" : "rgba(180,192,215,0.58)",
+    selFill: light ? "rgba(59,111,224,0.14)" : "rgba(91,140,255,0.14)",
+    selStroke: light ? "rgba(59,111,224,0.55)" : "rgba(160,185,235,0.6)",
+  };
+}
 
 function hhmmss(ts) {
   const d = new Date(ts);
@@ -106,10 +238,10 @@ class GlassGraph {
     this.nav = nav;
     this.mctx = main.getContext("2d");
     this.nctx = nav.getContext("2d");
-    this.maxHist = 3600;          // up to 1h of 1s samples
-    this.samples = [];            // {t, d, u}
-    this.windowSec = 300;         // visible window (5 min default)
-    this.offsetSec = 0;          // 0 = live (right edge = now)
+    this.maxHist = 3600;
+    this.samples = [];
+    this.windowSec = 300;
+    this.offsetSec = 0;
     this.prev = null;
     this.timer = null;
     this.raf = null;
@@ -138,10 +270,7 @@ class GlassGraph {
   }
   setWindow(sec) {
     this.windowSec = sec;
-    this.offsetSec = 0; // snap to live
-  }
-  _now() {
-    return this.samples.length ? this.samples[this.samples.length - 1].t : Date.now();
+    this.offsetSec = 0;
   }
   async start() {
     const sample = async () => {
@@ -162,7 +291,7 @@ class GlassGraph {
     await sample();
     this.timer = setInterval(sample, 1000);
     const loop = () => {
-      if (!PAGE_HIDDEN) this._draw(); // sampling continues; painting pauses
+      if (!PAGE_HIDDEN) this._draw();
       this.raf = requestAnimationFrame(loop);
     };
     loop();
@@ -179,7 +308,6 @@ class GlassGraph {
     }
     this.timer = this.raf = null;
   }
-  // window [t0,t1] currently shown in the main graph
   _window() {
     const now = Date.now();
     const t1 = now - this.offsetSec * 1000;
@@ -207,15 +335,16 @@ class GlassGraph {
     ctx.fillStyle = g;
     ctx.fill();
     line();
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.9;
     ctx.strokeStyle = col;
     ctx.stroke();
   }
   _draw() {
-    this._drawMain();
-    this._drawNav();
+    const pal = graphPalette();
+    this._drawMain(pal);
+    this._drawNav(pal);
   }
-  _drawMain() {
+  _drawMain(pal) {
     const ctx = this.mctx, w = this.mw, h = this.mh;
     ctx.clearRect(0, 0, w, h);
     const [t0, t1] = this._window();
@@ -224,32 +353,30 @@ class GlassGraph {
     let max = 1024;
     inWin.forEach((s) => { max = Math.max(max, s.d, s.u); });
     max *= 1.15;
-    // horizontal grid
-    ctx.strokeStyle = "rgba(255,255,255,0.045)";
+    ctx.strokeStyle = pal.grid;
     ctx.lineWidth = 1;
     for (let i = 1; i < 4; i++) {
       const gy = (h / 4) * i;
       ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
     }
-    // time ticks (vertical) + labels
-    ctx.fillStyle = "rgba(180,190,205,0.55)";
+    ctx.fillStyle = pal.label;
     ctx.font = "11px 'Segoe UI', sans-serif";
     ctx.textAlign = "center";
-    const ticks = 5;
+    const ticks = w < 640 ? 4 : 5;
     for (let i = 1; i < ticks; i++) {
       const gx = (w / ticks) * i;
-      ctx.strokeStyle = "rgba(255,255,255,0.045)";
-      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h - 16); ctx.stroke();
+      ctx.strokeStyle = pal.grid;
+      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h - 18); ctx.stroke();
       const tt = t0 + (span * i) / ticks;
-      ctx.fillText(span <= 10 * 60 * 1000 ? hhmmss(tt) : hhmm(tt), gx, h - 3);
+      ctx.fillText(span <= 10 * 60 * 1000 ? hhmmss(tt) : hhmm(tt), gx, h - 4);
     }
     const toPts = (key) =>
       inWin.map((s) => ({ x: ((s.t - t0) / span) * w, v: s[key] }));
-    this._spline(ctx, toPts("u"), w, h - 16, max, UL.line, UL);
-    this._spline(ctx, toPts("d"), w, h - 16, max, DL.line, DL);
+    this._spline(ctx, toPts("u"), w, h - 18, max, pal.ul.line, pal.ul);
+    this._spline(ctx, toPts("d"), w, h - 18, max, pal.dl.line, pal.dl);
     if (this.onScale) this.onScale(max / 1.15);
   }
-  _drawNav() {
+  _drawNav(pal) {
     const ctx = this.nctx, w = this.nw, h = this.nh;
     ctx.clearRect(0, 0, w, h);
     if (this.samples.length < 2) return;
@@ -261,22 +388,20 @@ class GlassGraph {
     max *= 1.15;
     const toPts = (key) =>
       this.samples.map((s) => ({ x: ((s.t - t0) / span) * w, v: s[key] }));
-    this._spline(ctx, toPts("u"), w, h, max, UL.line, UL);
-    this._spline(ctx, toPts("d"), w, h, max, DL.line, DL);
-    // selection window rectangle
+    this._spline(ctx, toPts("u"), w, h, max, pal.ul.line, pal.ul);
+    this._spline(ctx, toPts("d"), w, h, max, pal.dl.line, pal.dl);
     const [wt0, wt1] = this._window();
     const sx = Math.max(0, ((wt0 - t0) / span) * w);
     const ex = Math.min(w, ((wt1 - t0) / span) * w);
-    ctx.fillStyle = "rgba(91,140,255,0.12)";
+    ctx.fillStyle = pal.selFill;
     ctx.fillRect(sx, 0, Math.max(2, ex - sx), h);
-    ctx.strokeStyle = "rgba(160,180,220,0.6)";
+    ctx.strokeStyle = pal.selStroke;
     ctx.lineWidth = 1;
     ctx.strokeRect(sx + 0.5, 0.5, Math.max(2, ex - sx) - 1, h - 1);
-    // handles
-    ctx.fillStyle = "rgba(200,210,230,0.85)";
+    ctx.fillStyle = pal.dl.line;
     [sx, ex].forEach((x) => {
       ctx.beginPath();
-      ctx.arc(x, h / 2, 5, 0, Math.PI * 2);
+      ctx.arc(x, h / 2, 4.5, 0, Math.PI * 2);
       ctx.fill();
     });
     this._nav = { t0, t1, span, sx, ex };
@@ -323,7 +448,6 @@ class GlassGraph {
       this.windowSec = (nt1 - tAt(sx)) / 1000;
       this.offsetSec = Math.max(0, (now - nt1) / 1000);
     } else {
-      // pan / jump: center window on x
       const half = (this.windowSec * 1000) / 2;
       const center = tAt(x);
       const nt1 = Math.min(t1, center + half);
@@ -340,10 +464,17 @@ function stopGraph() {
   }
 }
 
+function searchBox(id, placeholder, value = "") {
+  return `<div class="search-box">
+    <span class="search-ico">${ico("search")}</span>
+    <input class="search" id="${id}" placeholder="${esc(placeholder)}" value="${esc(value)}">
+  </div>`;
+}
+
 // ---------- views ----------
 const views = {};
 
-// Dashboard = GlassWire-style graph screen
+// Dashboard = GlassWire-style graph + subtabs
 const RANGES = [
   { key: "unlim", sec: Infinity },
   { key: "month", sec: 2592000 },
@@ -356,6 +487,13 @@ let curRange = "m5";
 let curSub = "all";
 
 views.dashboard = async (root) => {
+  const subDefs = [
+    ["all", "activity", t("sub.all")],
+    ["apps", "apps", t("sub.apps")],
+    ["conns", "monitor", t("nav.monitor")],
+    ["devices", "devices", t("sub.devices")],
+    ["traffic", "chart", t("sub.traffic")],
+  ];
   const rangeBtns = RANGES.map(
     (r) =>
       `<button class="range-btn ${r.key === curRange ? "active" : ""}" data-range="${r.key}">${t("range." + r.key)}</button>`
@@ -364,10 +502,9 @@ views.dashboard = async (root) => {
   root.innerHTML = `
     <div class="gw">
       <div class="gw-subtabs">
-        <button class="sub ${curSub === "all" ? "active" : ""}" data-sub="all">${t("sub.all")}</button>
-        <button class="sub ${curSub === "apps" ? "active" : ""}" data-sub="apps">${t("sub.apps")}</button>
-        <button class="sub ${curSub === "conns" ? "active" : ""}" data-sub="conns">${t("nav.monitor")}</button>
-        <button class="sub ${curSub === "traffic" ? "active" : ""}" data-sub="traffic">${t("sub.traffic")}</button>
+        <div class="subtab-strip">
+          ${subDefs.map(([id, ic, lbl]) => `<button class="sub ${curSub === id ? "active" : ""}" data-sub="${id}">${ico(ic)}<span>${lbl}</span></button>`).join("")}
+        </div>
         <div class="spacer"></div>
         <div class="ranges ${curSub === "all" ? "" : "hidden"}" id="rangesBar">${rangeBtns}</div>
       </div>
@@ -413,38 +550,71 @@ views.dashboard = async (root) => {
   };
 
   const drawTraffic = async () => {
-    const c = await invoke("net_counters").catch(() => ({ rx: 0, tx: 0 }));
-    const conns = await invoke("monitor_snapshot").catch(() => []);
+    const [c, conns, apps] = await Promise.all([
+      invoke("net_counters").catch(() => ({ rx: 0, tx: 0 })),
+      invoke("monitor_snapshot").catch(() => []),
+      invoke("app_stats").catch(() => []),
+    ]);
     const est = conns.filter((x) => x.state === "ESTABLISHED").length;
+    const topApps = apps.filter((a) => a.established > 0).slice(0, 8);
+    await ensureFlags(topApps.flatMap((a) => a.remotes.slice(0, 6)));
+
+    const topRows = topApps
+      .map((a, idx) => {
+        const ccs = [...new Set(a.remotes.map((r) => ccOf(r)).filter(Boolean))].slice(0, 5);
+        return `
+          <div class="tr-app" data-ta="${idx}">
+            ${iconTag(a.path, a.process)}
+            <div class="tr-app-main">
+              <div class="tr-app-name">${esc(a.process)} <span class="dot-live"></span></div>
+              <div class="tr-app-meta mono">${a.established} ${t("web.est")} · ${a.remotes.length} ${t("stats.hosts")}</div>
+            </div>
+            <div class="tr-app-flags">${ccs.map((cc) => flagSvg(cc, LANG, false)).join("")}</div>
+            <button class="btn sm web-btn" data-taweb="${idx}" title="${t("mon.web")}">${ico("web")}<span>${t("web.btn")}</span></button>
+          </div>`;
+      })
+      .join("");
+
     body.innerHTML = `
       <div class="chips">
-        <div class="chip"><div class="chip-ico info">↓</div><div class="chip-body">
+        <div class="chip"><div class="chip-ico info">${ico("arrowDown")}</div><div class="chip-body">
           <span class="chip-val info">${fmtBytes(c.rx)}</span><span class="chip-lbl">${t("graph.down")}</span></div></div>
-        <div class="chip"><div class="chip-ico" style="color:var(--up);background:rgba(224,69,154,.12)">↑</div><div class="chip-body">
-          <span class="chip-val" style="color:var(--up)">${fmtBytes(c.tx)}</span><span class="chip-lbl">${t("graph.up")}</span></div></div>
-        <div class="chip"><div class="chip-ico ok">◉</div><div class="chip-body">
+        <div class="chip"><div class="chip-ico up">${ico("arrowUp")}</div><div class="chip-body">
+          <span class="chip-val up">${fmtBytes(c.tx)}</span><span class="chip-lbl">${t("graph.up")}</span></div></div>
+        <div class="chip"><div class="chip-ico ok">${ico("activity")}</div><div class="chip-body">
           <span class="chip-val ok">${est}</span><span class="chip-lbl">${t("dash.connections")}</span></div></div>
-        <div class="chip"><div class="chip-ico warn">Σ</div><div class="chip-body">
+        <div class="chip"><div class="chip-ico warn">${ico("monitor")}</div><div class="chip-body">
           <span class="chip-val warn">${conns.length}</span><span class="chip-lbl">${t("sub.total")}</span></div></div>
       </div>
+
       <div class="card quick-card">
         <div><h3>${t("dash.quick")}</h3><p class="hint" style="margin-top:4px">${t("dash.quickDesc")}</p></div>
         <div class="toolbar" style="margin:0">
-          <button class="btn primary" id="qPrivacy">${t("dash.quickPrivacy")}</button>
-          <button class="btn" id="qHosts">${t("dash.quickHosts")}</button>
+          <button class="btn primary" id="qPrivacy">${ico("lock")}<span>${t("dash.quickPrivacy")}</span></button>
+          <button class="btn" id="qHosts">${ico("hosts")}<span>${t("dash.quickHosts")}</span></button>
         </div>
-      </div>`;
+      </div>
+
+      <div class="section-title">${t("dash.topApps")} <span class="count">${topApps.length}</span></div>
+      <div class="tr-grid">${topRows || `<div class="empty sm">${t("mon.empty")}</div>`}</div>`;
+
+    fillIcons(body);
     body.querySelector("#qPrivacy").onclick = async () => {
       await call("privacy_recommended"); toast(t("toast.applied"));
     };
     body.querySelector("#qHosts").onclick = async () => {
-      await call("hosts_apply", { telemetry: true, ads: true, trackers: true });
+      await call("hosts_apply", { telemetry: true, ads: true, trackers: true, aggressive: false });
       toast(t("toast.applied"));
     };
+    body.querySelectorAll("[data-ta]").forEach((el) => {
+      el.onclick = () => {
+        const a = topApps[+el.dataset.ta];
+        if (a) openWeb({ pid: a.pid, name: a.process, path: a.path });
+      };
+    });
   };
 
   const renderSub = () => {
-    // clean up timers from the previous sub-tab
     stopGraph();
     if (monTimer) { clearInterval(monTimer); monTimer = null; }
     const rb = root.querySelector("#rangesBar");
@@ -452,6 +622,7 @@ views.dashboard = async (root) => {
     if (curSub === "all") return drawGraph();
     if (curSub === "apps") return views.stats(body);
     if (curSub === "conns") return views.monitor(body);
+    if (curSub === "devices") return views.devices(body);
     return drawTraffic();
   };
 
@@ -478,7 +649,7 @@ views.dashboard = async (root) => {
   await renderSub();
 };
 
-// Firewall — GlassWire-style app list with flame block toggles
+// Firewall — GlassWire-style app list with crisp vector block toggles + Web
 let fwFilter = "";
 views.firewall = async (root) => {
   const [fwOn, rules, apps] = await Promise.all([
@@ -487,71 +658,102 @@ views.firewall = async (root) => {
     invoke("app_stats").catch(() => []),
   ]);
 
-  // Merge blocked rules + running apps, keyed by lowercase path (or name).
   const map = new Map();
   rules.forEach((r) => {
     const k = (r.path || r.name).toLowerCase();
-    map.set(k, { name: r.name, path: r.path, blocked: r.block_out || r.block_in, active: false });
+    const e = map.get(k) || { name: r.name, path: r.path, pid: 0, blocked: false, active: false, eps: [] };
+    if (r.remote_ip) e.eps.push(r.remote_ip);
+    else e.blocked = r.block_out || r.block_in;
+    map.set(k, e);
   });
   apps.forEach((a) => {
     if (!a.path) return;
     const k = a.path.toLowerCase();
-    const e = map.get(k) || { name: a.process, path: a.path, blocked: false, active: false };
+    const e = map.get(k) || { name: a.process, path: a.path, pid: a.pid || 0, blocked: false, active: false, eps: [] };
     e.active = a.active;
+    e.pid = a.pid || e.pid;
     e.name = a.process || e.name;
     map.set(k, e);
   });
   let list = [...map.values()];
+  await ensureFlags(list.flatMap((a) => a.eps));
+
   if (fwFilter) {
     const f = fwFilter.toLowerCase();
     list = list.filter((a) => a.name.toLowerCase().includes(f) || a.path.toLowerCase().includes(f));
   }
-  const blocked = list.filter((a) => a.blocked).sort((a, b) => a.name.localeCompare(b.name));
-  const allowed = list.filter((a) => !a.blocked).sort((a, b) => a.name.localeCompare(b.name));
+  const blocked = list.filter((a) => a.blocked || a.eps.length).sort((a, b) => a.name.localeCompare(b.name));
+  const allowed = list.filter((a) => !a.blocked && !a.eps.length).sort((a, b) => a.name.localeCompare(b.name));
 
   const rowHtml = (a) => `
-    <div class="fw-row" data-path="${esc(a.path)}">
-      <button class="flame ${a.blocked ? "on" : ""}" title="${a.blocked ? t("action.unblock") : t("action.block")}">🔥</button>
+    <div class="fw-row" data-path="${esc(a.path)}" data-name="${esc(a.name)}" data-pid="${a.pid || 0}">
+      <button class="flame ${a.blocked ? "on" : ""}" title="${a.blocked ? t("action.unblock") : t("action.block")}" ${a.path ? "" : "disabled"}>
+        ${ico(a.blocked ? "flame" : "shield")}
+      </button>
+      ${iconTag(a.path, a.name)}
       <div class="fw-app">
-        <span class="fw-name">${esc(a.name)}</span>
-        <span class="fw-path">${esc(a.path)}</span>
+        <span class="fw-name">${esc(a.name)}${a.active ? ' <span class="dot-live"></span>' : ""}</span>
+        <span class="fw-path mono" title="${esc(a.path)}">${esc(a.path)}</span>
       </div>
-      ${a.active ? `<span class="pill est">${t("dash.active")}</span>` : ""}
+      <div class="fw-tags">
+        ${a.eps.map((ip) => `<button class="ep-chip" data-ep="${esc(ip)}" title="${t("fw.epBlock")}">${flagBadge(ip)}<span class="mono">${esc(ip)}</span></button>`).join("")}
+        ${a.active ? `<span class="pill est">${t("dash.active")}</span>` : ""}
+      </div>
+      <button class="btn sm web-btn" data-fwweb title="${t("mon.web")}">${ico("web")}<span>${t("web.btn")}</span></button>
     </div>`;
 
   root.innerHTML = `
-    <div class="fw-top">
-      <div class="fw-title">
-        <span>${t("fw.title")}</span>
-        <span class="fw-state ${fwOn === "on" ? "on" : "off"}" id="fwState">${fwOn === "on" ? "ON" : "OFF"}</span>
+    <div class="page-wrap">
+      <div class="fw-top">
+        <div class="fw-title">
+          <span class="title-ico">${ico("shield")}</span>
+          <span>${t("fw.title")}</span>
+          <button class="fw-state ${fwOn === "on" ? "on" : "off"}" id="fwState">${fwOn === "on" ? "ON" : "OFF"}</button>
+        </div>
+        <div class="spacer"></div>
+        ${searchBox("fwSearch", t("fw.search"), fwFilter)}
+        <button class="btn sm" id="addApp">${ico("plus")}<span>${t("action.addApp")}</span></button>
+        <button class="btn danger sm" id="clearRules">${ico("trash")}<span>${t("action.clearRules")}</span></button>
       </div>
-      <div class="spacer"></div>
-      <input class="search" id="fwSearch" placeholder="${t("fw.search")}" value="${esc(fwFilter)}">
-      <button class="btn sm" id="addApp">${t("action.addApp")}</button>
-      <button class="btn danger sm" id="clearRules">${t("action.clearRules")}</button>
+      <p class="hint" style="margin-bottom:14px">${t("fw.desc")}</p>
+
+      <div class="section-title">${t("fw.blockedGroup")} <span class="count">${blocked.length}</span></div>
+      ${blocked.length ? blocked.map(rowHtml).join("") : `<div class="empty sm">${t("fw.noBlocked")}</div>`}
+
+      <div class="section-title">${t("fw.activeGroup")} <span class="count">${allowed.length}</span></div>
+      ${allowed.length ? allowed.map(rowHtml).join("") : `<div class="empty sm">${t("mon.empty")}</div>`}
     </div>
-    <p class="hint" style="margin-bottom:14px">${t("fw.desc")}</p>
-
-    <div class="section-title">${t("fw.blockedGroup")} <span class="count">${blocked.length}</span></div>
-    ${blocked.length ? blocked.map(rowHtml).join("") : `<div class="empty sm">${t("fw.noBlocked")}</div>`}
-
-    <div class="section-title">${t("fw.activeGroup")} <span class="count">${allowed.length}</span></div>
-    ${allowed.length ? allowed.map(rowHtml).join("") : `<div class="empty sm">${t("mon.empty")}</div>`}
   `;
+  fillIcons(root);
 
   const toggleRow = async (path, nowBlocked) => {
     if (nowBlocked) {
+      const eps = (map.get(path.toLowerCase()) || {}).eps || [];
       await call("firewall_unblock", { path, direction: "out" });
       await call("firewall_unblock", { path, direction: "in" });
+      for (const ip of eps) await call("firewall_unblock", { path, direction: "out", remote: ip });
     } else {
       await call("firewall_block", { path, direction: "out" });
     }
     render("firewall");
   };
   root.querySelectorAll(".fw-row .flame").forEach((b) => {
-    b.onclick = () => {
+    b.onclick = (e) => {
+      e.stopPropagation();
       const row = b.closest(".fw-row");
       toggleRow(row.dataset.path, b.classList.contains("on"));
+    };
+  });
+  root.querySelectorAll(".fw-row").forEach((row) => {
+    row.onclick = (e) => {
+      if (e.target.closest(".flame")) return;
+      const epBtn = e.target.closest("[data-ep]");
+      openWeb({
+        pid: +row.dataset.pid || 0,
+        name: row.dataset.name,
+        path: row.dataset.path,
+        focusIp: epBtn ? epBtn.dataset.ep : "",
+      });
     };
   });
   root.querySelector("#fwState").onclick = async () => {
@@ -561,7 +763,6 @@ views.firewall = async (root) => {
   const search = root.querySelector("#fwSearch");
   let searchTimer = null;
   search.oninput = () => {
-    // debounce: one re-render per pause in typing, not per keystroke
     clearTimeout(searchTimer);
     const pos = search.selectionStart;
     searchTimer = setTimeout(() => {
@@ -590,13 +791,13 @@ views.firewall = async (root) => {
   };
 };
 
-// Statistics — per-app real-time activity
+// Statistics — per-app real-time activity + country flags + Connection Web
 views.stats = async (root) => {
   root.innerHTML = `
-    <div class="gw-subtabs" style="border:none;margin-bottom:8px">
-      <div class="fw-title"><span>${t("stats.title")}</span></div>
+    <div class="gw-subtabs sub-inline">
+      <div class="fw-title"><span class="title-ico">${ico("apps")}</span><span>${t("stats.title")}</span></div>
       <div class="spacer"></div>
-      <input class="search" id="stSearch" placeholder="${t("fw.search")}">
+      ${searchBox("stSearch", t("fw.search"))}
       <label class="checkline" style="padding:0"><input type="checkbox" id="stAuto" checked> ${t("mon.auto")}</label>
     </div>
     <p class="hint" style="margin-bottom:12px">${t("stats.desc")}</p>
@@ -606,46 +807,88 @@ views.stats = async (root) => {
   const search = root.querySelector("#stSearch");
   const auto = root.querySelector("#stAuto");
   let filter = "";
-
   let lastKey = "";
-  const draw = async () => {
-    if (PAGE_HIDDEN) return;
+
+  const draw = async (force = false) => {
+    if (PAGE_HIDDEN && !force) return;
     let apps = await invoke("app_stats").catch(() => []);
     if (filter) {
       const f = filter.toLowerCase();
-      apps = apps.filter((a) => a.process.toLowerCase().includes(f));
+      apps = apps.filter(
+        (a) =>
+          a.process.toLowerCase().includes(f) ||
+          a.path.toLowerCase().includes(f) ||
+          a.remotes.some((r) => r.toLowerCase().includes(f))
+      );
     }
-    const key = JSON.stringify(apps);
-    if (key === lastKey) return; // unchanged — don't touch the DOM
+    await ensureFlags(apps.flatMap((a) => a.remotes.slice(0, 10)));
+    const key = JSON.stringify(apps) + "|" + apps.flatMap((a) => a.remotes.slice(0, 10).map(ccOf)).join(",");
+    if (key === lastKey && !force) return;
     lastKey = key;
     if (!apps.length) { body.innerHTML = `<div class="empty">${t("mon.empty")}</div>`; return; }
-    body.innerHTML = apps.map((a) => `
-      <div class="st-row">
-        <div class="st-main">
-          <span class="st-name">${esc(a.process)} ${a.active ? '<span class="dot-live"></span>' : ""}</span>
-          <span class="st-path">${esc(a.path || "—")}</span>
+
+    body.innerHTML = apps
+      .map(
+        (a, idx) => `
+      <div class="st-card">
+        <div class="st-row" data-st="${idx}">
+          ${iconTag(a.path, a.process)}
+          <div class="st-main">
+            <span class="st-name">${esc(a.process)} ${a.active ? '<span class="dot-live"></span>' : ""}</span>
+            <span class="st-path mono" title="${esc(a.path || "")}">${esc(a.path || "—")}</span>
+          </div>
+          <div class="st-nums">
+            <span class="st-num"><b>${a.established}</b><i>${t("sub.established")}</i></span>
+            <span class="st-num"><b>${a.total}</b><i>${t("sub.total")}</i></span>
+            <span class="st-num"><b>${a.remotes.length}</b><i>${t("stats.hosts")}</i></span>
+          </div>
+          <div class="st-acts">
+            <button class="btn sm web-btn" data-stweb="${idx}" title="${t("mon.web")}">${ico("web")}<span>${t("web.btn")}</span></button>
+            <button class="btn danger sm" data-block="${esc(a.path)}" ${a.path ? "" : "disabled"}>${ico("ban")}<span>${t("mon.block")}</span></button>
+          </div>
         </div>
-        <div class="st-nums">
-          <span class="st-num"><b>${a.established}</b><i>${t("sub.established")}</i></span>
-          <span class="st-num"><b>${a.total}</b><i>${t("sub.total")}</i></span>
-          <span class="st-num"><b>${a.remotes.length}</b><i>${t("stats.hosts")}</i></span>
-        </div>
-        <button class="btn danger sm" data-block="${esc(a.path)}" ${a.path ? "" : "disabled"}>${t("mon.block")}</button>
-      </div>
-      ${a.remotes.length ? `<div class="st-remotes">${a.remotes.slice(0, 10).map((r) => `<span class="pill">${esc(r)}</span>`).join("")}</div>` : ""}
-    `).join("");
+        ${
+          a.remotes.length
+            ? `<div class="st-remotes">${a.remotes
+                .slice(0, 10)
+                .map(
+                  (r) =>
+                    `<button class="remote-pill mono" data-st="${idx}" data-ip="${esc(r.split(":")[0])}">${flagBadge(r)}<span>${esc(r)}</span></button>`
+                )
+                .join("")}${a.remotes.length > 10 ? `<button class="remote-pill more-pill" data-st="${idx}">+${a.remotes.length - 10}</button>` : ""}</div>`
+            : ""
+        }
+      </div>`
+      )
+      .join("");
+
+    fillIcons(body);
     body.querySelectorAll("[data-block]").forEach((b) => {
-      b.onclick = async () => {
+      b.onclick = async (e) => {
+        e.stopPropagation();
         if (!b.dataset.block) return;
         await call("firewall_block", { path: b.dataset.block, direction: "out" });
         toast(t("toast.applied"));
       };
     });
+    body.querySelectorAll(".st-row[data-st]").forEach((row) => {
+      row.onclick = (e) => {
+        if (e.target.closest("[data-block]")) return;
+        const a = apps[+row.dataset.st];
+        if (a) openWeb({ pid: a.pid, name: a.process, path: a.path });
+      };
+    });
+    body.querySelectorAll(".remote-pill[data-st]").forEach((btn) => {
+      btn.onclick = () => {
+        const a = apps[+btn.dataset.st];
+        if (a) openWeb({ pid: a.pid, name: a.process, path: a.path, focusIp: btn.dataset.ip || "" });
+      };
+    });
   };
-  search.oninput = () => { filter = search.value; draw(); };
-  await draw();
+  search.oninput = () => { filter = search.value; draw(true); };
+  await draw(true);
   if (monTimer) clearInterval(monTimer);
-  monTimer = setInterval(() => { if (auto.checked) draw(); }, 2000);
+  monTimer = setInterval(() => { if (auto.checked) draw(); }, 2500);
 };
 
 // Packet debugger (WinDivert when present, raw-socket otherwise)
@@ -657,7 +900,6 @@ views.debugger = async (root) => {
     invoke("monitor_snapshot").catch(() => []),
   ]);
 
-  // Unique (pid, process) pairs for the filter dropdown.
   const seen = new Map();
   conns.forEach((c) => { if (!seen.has(c.pid)) seen.set(c.pid, c.process); });
   const procOpts = [...seen.entries()]
@@ -665,18 +907,23 @@ views.debugger = async (root) => {
     .join("");
 
   root.innerHTML = `
-    <div class="fw-top">
-      <div class="fw-title"><span>${t("dbg.title")}</span>
-        <span class="fw-state ${running ? "on" : "off"}">${running ? "REC" : "OFF"}</span>
-        <span class="pill">${engine === "windivert" ? "WinDivert" : "raw socket"}</span></div>
-      <div class="spacer"></div>
-      <select class="search" id="dbgPid"><option value="0">${t("dbg.allProcs")}</option>${procOpts}</select>
-      <button class="btn primary sm" id="dbgStart" ${running ? "disabled" : ""}>${t("dbg.start")}</button>
-      <button class="btn danger sm" id="dbgStop" ${running ? "" : "disabled"}>${t("dbg.stop")}</button>
-      <button class="btn sm" id="dbgClear">${t("action.clear")}</button>
+    <div class="page-wrap">
+      <div class="fw-top">
+        <div class="fw-title">
+          <span class="title-ico">${ico("radar")}</span>
+          <span>${t("dbg.title")}</span>
+          <span class="fw-state ${running ? "on" : "off"}">${running ? "REC" : "OFF"}</span>
+          <span class="pill">${engine === "windivert" ? "WinDivert" : "raw socket"}</span>
+        </div>
+        <div class="spacer"></div>
+        <select class="search" id="dbgPid"><option value="0">${t("dbg.allProcs")}</option>${procOpts}</select>
+        <button class="btn primary sm" id="dbgStart" ${running ? "disabled" : ""}>${ico("play")}<span>${t("dbg.start")}</span></button>
+        <button class="btn danger sm" id="dbgStop" ${running ? "" : "disabled"}>${ico("stop")}<span>${t("dbg.stop")}</span></button>
+        <button class="btn sm" id="dbgClear">${ico("trash")}<span>${t("action.clear")}</span></button>
+      </div>
+      <p class="hint" style="margin-bottom:12px">${t("dbg.hint")}</p>
+      <div id="dbgBody"><div class="empty">${t("dbg.empty")}</div></div>
     </div>
-    <p class="hint" style="margin-bottom:12px">${t("dbg.hint")}</p>
-    <div id="dbgBody"><div class="empty">${t("dbg.empty")}</div></div>
   `;
 
   const body = root.querySelector("#dbgBody");
@@ -685,20 +932,49 @@ views.debugger = async (root) => {
     if (PAGE_HIDDEN) return;
     const pk = await invoke("debugger_packets").catch(() => []);
     const key = pk.length + ":" + (pk.length ? pk[pk.length - 1].ts + pk[pk.length - 1].info : "");
-    if (key === lastKey) return; // nothing new — skip the DOM rebuild
+    if (key === lastKey) return;
     lastKey = key;
     if (!pk.length) { body.innerHTML = `<div class="empty">${t("dbg.empty")}</div>`; return; }
-    body.innerHTML = `<table class="table"><thead><tr>
-      <th></th><th>${t("mon.col.process")}</th><th>${t("dbg.col.proto")}</th>
-      <th>${t("dbg.col.dst")}</th><th>${t("dbg.col.info")}</th><th>${t("dbg.col.size")}</th>
-    </tr></thead><tbody>${pk.slice().reverse().map((p) => `<tr>
-      <td>${p.direction === "out" ? "↑" : "↓"}</td>
-      <td>${esc(p.process || ("PID " + p.pid))}</td>
-      <td><span class="pill ${p.proto === "ERR" ? "err" : p.proto === "SYS" ? "lis" : p.proto === "HTTP" || p.proto === "HTTPS" ? "est" : ""}">${esc(p.proto)}</span></td>
-      <td class="mono">${esc(p.direction === "out" ? p.dst : p.src)}</td>
-      <td class="mono" title="${esc(p.info)}">${esc(p.info)}</td>
-      <td class="mono">${p.size}</td>
-    </tr>`).join("")}</tbody></table>`;
+
+    const rev = pk.slice().reverse();
+    await ensureFlags(rev.slice(0, 120).map((p) => (p.direction === "out" ? p.dst : p.src)));
+
+    body.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr>
+      <th style="width:30px"></th>
+      <th>${t("mon.col.process")}</th>
+      <th>${t("dbg.col.proto")}</th>
+      <th>${t("dbg.col.dst")}</th>
+      <th>${t("dbg.col.info")}</th>
+      <th>${t("dbg.col.size")}</th>
+      <th style="width:38px"></th>
+    </tr></thead><tbody>${rev
+      .map((p, idx) => {
+        const ep = p.direction === "out" ? p.dst : p.src;
+        const canWeb = p.pid > 0 || (p.process && p.process !== "FreekTweak");
+        return `<tr class="${canWeb ? "ev-click" : ""}" ${canWeb ? `data-pk="${idx}"` : ""}>
+          <td class="dir ${p.direction}">${ico(p.direction === "out" ? "arrowUp" : "arrowDown")}</td>
+          <td class="ev-proc"><div class="ev-pwrap">${iconTag(p.path, p.process || ("PID " + p.pid))}<div>
+            <div class="ev-pname">${esc(p.process || ("PID " + p.pid))}</div>
+            ${p.pid ? `<div class="ev-ppid mono">PID ${p.pid}</div>` : ""}
+          </div></div></td>
+          <td><span class="pill ${p.proto === "ERR" ? "err" : p.proto === "SYS" ? "lis" : p.proto === "HTTP" || p.proto === "HTTPS" ? "est" : ""}">${esc(p.proto)}</span></td>
+          <td class="mono"><span class="ep-cell">${flagBadge(ep)}<span>${esc(ep || "—")}</span></span></td>
+          <td class="mono dbg-info" title="${esc(p.info)}">${esc(p.info)}</td>
+          <td class="mono">${p.size ? fmtBytes(p.size) : "—"}</td>
+          <td>${canWeb ? `<button class="icon-btn xs" data-pkweb="${idx}" title="${t("mon.web")}">${ico("web")}</button>` : ""}</td>
+        </tr>`;
+      })
+      .join("")}</tbody></table></div>`;
+
+    fillIcons(body);
+    body.querySelectorAll("[data-pk]").forEach((tr) => {
+      tr.onclick = () => {
+        const p = rev[+tr.dataset.pk];
+        if (!p) return;
+        const ep = p.direction === "out" ? p.dst : p.src;
+        openWeb({ pid: p.pid, name: p.process, path: p.path, focusIp: ep ? ep.split(":")[0] : "" });
+      };
+    });
   };
 
   root.querySelector("#dbgStart").onclick = async () => {
@@ -718,7 +994,7 @@ views.debugger = async (root) => {
 const THEMES = [
   ["obsidian", "linear-gradient(135deg,#0f131e 55%,#5b8cff 55%)"],
   ["neon", "linear-gradient(135deg,#070a12 55%,#22d3ee 55%)"],
-  ["glacier", "linear-gradient(135deg,#ffffff 55%,#3b6fe0 55%)"],
+  ["glacier", "linear-gradient(135deg,#f3f6fc 55%,#3b6fe0 55%)"],
 ];
 function applyTheme(id) {
   document.documentElement.dataset.theme = id;
@@ -732,7 +1008,7 @@ views.settings = async (root) => {
   const s = await invoke("settings_get").catch(() => null);
   if (!s) { root.innerHTML = `<div class="empty">${t("toast.error")}</div>`; return; }
 
-  const toggle = (id, label, desc, checked, risky) => `
+  const toggle = (id, label, desc, checked) => `
     <div class="row">
       <div class="row-main">
         <div class="row-title">${label}</div>
@@ -746,25 +1022,37 @@ views.settings = async (root) => {
   ).join("");
 
   root.innerHTML = `
-    <div class="fw-title" style="margin-bottom:14px"><span>${t("settings.title")}</span></div>
-    <div class="section-title">${t("settings.general")}</div>
-    ${toggle("autostart", t("settings.autostart"), t("settings.autostartDesc"), s.autostart)}
-    ${toggle("start_minimized", t("settings.startMin"), t("settings.startMinDesc"), s.start_minimized)}
-    ${toggle("minimize_to_tray", t("settings.toTray"), t("settings.toTrayDesc"), s.minimize_to_tray)}
-    ${toggle("notifications", t("settings.notify"), t("settings.notifyDesc"), s.notifications)}
-    <div class="section-title">${t("settings.alerts")}</div>
-    ${alertRows}
-    <div class="section-title">${t("settings.theme")}</div>
-    <div class="theme-row">
-      ${THEMES.map(
-        ([id, sw]) => `
-        <button class="theme-card ${currentTheme() === id ? "on" : ""}" data-theme="${id}">
-          <div class="theme-swatch" style="background:${sw}"></div>
-          <b>${t("theme." + id)}</b><i>${t("theme." + id + "D")}</i>
-        </button>`
-      ).join("")}
+    <div class="page-wrap narrow">
+      <div class="fw-title" style="margin-bottom:14px"><span class="title-ico">${ico("settings")}</span><span>${t("settings.title")}</span></div>
+      <div class="section-title">${t("settings.general")}</div>
+      ${toggle("autostart", t("settings.autostart"), t("settings.autostartDesc"), s.autostart)}
+      ${toggle("start_minimized", t("settings.startMin"), t("settings.startMinDesc"), s.start_minimized)}
+      ${toggle("minimize_to_tray", t("settings.toTray"), t("settings.toTrayDesc"), s.minimize_to_tray)}
+      ${toggle("notifications", t("settings.notify"), t("settings.notifyDesc"), s.notifications)}
+      ${toggle("geoip_online", t("set.geoip"), t("set.geoipDesc"), s.geoip_online)}
+      <div class="section-title">${t("settings.alerts")}</div>
+      ${alertRows}
+      <div class="section-title">${t("settings.updates")}</div>
+      <div class="card">
+        ${toggle("update_check", t("upd.auto"), t("upd.autoDesc"), s.update_check)}
+        <div class="toolbar" style="margin:12px 0 0">
+          <button class="btn" id="updCheck">${ico("updates")}<span>${t("upd.check")}</span></button>
+          <button class="btn primary hidden" id="updInstall"></button>
+        </div>
+        <p class="hint" id="updStatus" style="margin-top:8px"></p>
+      </div>
+      <div class="section-title">${t("settings.theme")}</div>
+      <div class="theme-row">
+        ${THEMES.map(
+          ([id, sw]) => `
+          <button class="theme-card ${currentTheme() === id ? "on" : ""}" data-theme="${id}">
+            <div class="theme-swatch" style="background:${sw}"></div>
+            <b>${t("theme." + id)}</b><i>${t("theme." + id + "D")}</i>
+          </button>`
+        ).join("")}
+      </div>
+      <div class="buildline" id="buildline"></div>
     </div>
-    <div class="buildline" id="buildline"></div>
   `;
 
   root.querySelectorAll(".theme-card").forEach((c) => {
@@ -780,12 +1068,42 @@ views.settings = async (root) => {
       el.textContent = `FreekTweak v${ver} · ${t("settings.build")} ${ts ? new Date(ts * 1000).toLocaleString() : "—"}`;
   }).catch(() => {});
 
+  const updStatus = root.querySelector("#updStatus");
+  const updInstall = root.querySelector("#updInstall");
+  root.querySelector("#updCheck").onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    updStatus.textContent = t("upd.checking");
+    try {
+      const info = await invoke("update_check_now");
+      if (info.newer) {
+        updStatus.textContent = `${t("upd.found").replace("%s", info.latest)} — ${info.asset}`;
+        updInstall.textContent = t("upd.install").replace("%s", info.latest);
+        updInstall.classList.remove("hidden");
+      } else {
+        updStatus.textContent = `${t("upd.latest")} (v${info.current})`;
+        updInstall.classList.add("hidden");
+      }
+    } catch (err) {
+      updStatus.textContent = String(err);
+    }
+    btn.disabled = false;
+  };
+  updInstall.onclick = async () => {
+    if (!confirm(t("confirm.update").replace("%s", updInstall.textContent))) return;
+    try {
+      await invoke("update_install");
+    } catch (err) {
+      updStatus.textContent = String(err);
+    }
+  };
+
   const collect = () => {
     const out = JSON.parse(JSON.stringify(s));
     root.querySelectorAll("input[data-opt]").forEach((el) => {
       const k = el.dataset.opt;
       if (k.startsWith("alert:")) out.alerts[k.slice(6)] = el.checked;
-      else out[k] = el.checked;
+      else out[k] = el.type === "checkbox" ? el.checked : el.value;
     });
     return out;
   };
@@ -793,47 +1111,23 @@ views.settings = async (root) => {
     el.onchange = async () => {
       const ns = collect();
       Object.assign(s, ns);
-      try { await call("settings_set", { settings: ns }); toast(t("toast.applied")); }
-      catch { el.checked = !el.checked; }
+      try {
+        await call("settings_set", { settings: ns });
+        if (el.dataset.opt === "geoip_online") ccCache.clear();
+        toast(t("toast.applied"));
+      } catch {
+        if (el.type === "checkbox") el.checked = !el.checked;
+      }
     };
   });
 };
 
-// Monitor — GlassWire-style: processes grouped, each expandable to all of
-// its connections (direction, state, resolved hostname, service, marks).
+// Monitor — GlassWire-style: processes grouped, vector flags + Connection Web
 let monTimer = null;
-const iconCache = new Map();   // exe path -> data url | null
-const iconWanted = new Set();  // paths with a fetch in flight or done
-const monExpanded = new Set(); // "pid|name" keys the user opened
-let monTouched = false;        // user toggled a group → stop auto-expanding
+const monExpanded = new Set();
+let monTouched = false;
 
-function iconTag(path, name) {
-  const letter = `<span class="proc-letter">${esc((name || "?").charAt(0).toUpperCase())}</span>`;
-  if (!path || iconCache.get(path) === null) return letter;
-  const url = iconCache.get(path);
-  if (url) return `<img class="proc-ico" src="${url}" alt="">`;
-  return `<img class="proc-ico" data-icon="${encodeURIComponent(path)}" alt="" style="visibility:hidden">`;
-}
-
-async function fillIcons(body) {
-  body.querySelectorAll("img[data-icon]").forEach((img) => {
-    const path = decodeURIComponent(img.dataset.icon);
-    if (iconWanted.has(path)) return;
-    iconWanted.add(path);
-    invoke("proc_icon", { path })
-      .then((url) => {
-        iconCache.set(path, url || null);
-        if (!url) return;
-        body.querySelectorAll(`img[data-icon="${img.dataset.icon}"]`).forEach((i) => {
-          i.src = url;
-          i.style.visibility = "";
-        });
-      })
-      .catch(() => iconCache.set(path, null));
-  });
-}
-
-const dirArrow = { out: "↑", in: "↓", listen: "⇄", "": "·" };
+const dirIco = { out: "arrowUp", in: "arrowDown", listen: "listen", "": "monitor" };
 const flagTag = { lan: "LAN", loopback: "127.x", dns: "DNS", bcast: "BCAST" };
 const stateCls = (s) =>
   s === "ESTABLISHED" ? "est" : s === "LISTENING" || s === "BOUND" ? "lis" : "";
@@ -842,12 +1136,12 @@ views.monitor = async (root) => {
   root.innerHTML = `
     <div class="hero">
       <div class="hero-left">
-        <div class="hero-ico">◉</div>
+        <div class="hero-ico">${ico("monitor")}</div>
         <div><h3>${t("mon.title")}</h3><div class="hint">${t("mon.desc")}</div></div>
       </div>
       <div class="hero-right">
-        <input class="search" id="monQ" placeholder="${t("mon.search")}">
-        <label class="checkline"><input type="checkbox" id="auto" checked> ${t("mon.auto")}</label>
+        ${searchBox("monQ", t("mon.search"))}
+        <label class="checkline" style="padding:0"><input type="checkbox" id="auto" checked> ${t("mon.auto")}</label>
       </div>
     </div>
     <div id="monBody"></div>
@@ -856,9 +1150,8 @@ views.monitor = async (root) => {
   const body = root.querySelector("#monBody");
   const q = root.querySelector("#monQ");
   let lastKey = "";
-  let lastData = [];
 
-  const connRow = (c) => {
+  const connRow = (c, gIdx) => {
     const flags = c.flags
       .map((f) => flagTag[f] ? `<span class="tag flag">${flagTag[f]}</span>` : "")
       .join("");
@@ -866,12 +1159,14 @@ views.monitor = async (root) => {
       ? `<div class="host" title="${esc(c.host)}">${esc(c.host)}</div>`
       : "";
     const svc = c.service ? `<span class="tag svc">${esc(c.service)}</span>` : "";
-    return `<tr>
-      <td class="dir" title="${c.direction}">${dirArrow[c.direction] || "·"}</td>
+    const rip = c.remote ? c.remote.split(":")[0] : "";
+    const ccBadge = c.remote ? flagBadge(c.remote, false, c.cc) : "";
+    return `<tr class="${rip ? "ev-click" : ""}" data-mg="${gIdx}" data-ip="${esc(rip)}">
+      <td class="dir ${c.direction}" title="${c.direction}">${ico(dirIco[c.direction] || "monitor")}</td>
       <td><span class="pill proto">${c.proto}</span></td>
       <td><span class="pill ${stateCls(c.state)}">${c.state}</span></td>
       <td class="mono">${esc(c.local)}</td>
-      <td class="mono">${esc(c.remote || "—")}${hostLine}</td>
+      <td class="mono"><span class="ep-cell">${ccBadge}<span>${esc(c.remote || "—")}</span></span>${hostLine}</td>
       <td>${svc}${flags}</td>
     </tr>`;
   };
@@ -879,12 +1174,13 @@ views.monitor = async (root) => {
   const draw = async (force) => {
     if (PAGE_HIDDEN && !force) return;
     const groups = await invoke("conn_detail").catch(() => []);
-    const key = JSON.stringify(groups) + "|" + [...monExpanded].join(",");
-    if (key === lastKey && !force) return;
-    lastKey = key;
-    lastData = groups;
+    groups.forEach((g) => g.conns.forEach((c) => { if (c.remote && c.cc) seedCc(c.remote, c.cc); }));
 
     const needle = (q.value || "").trim().toLowerCase();
+    const key = JSON.stringify(groups) + "|" + [...monExpanded].join(",") + "|" + needle;
+    if (key === lastKey && !force) return;
+    lastKey = key;
+
     const show = needle
       ? groups.filter(
           (g) =>
@@ -894,7 +1190,8 @@ views.monitor = async (root) => {
               (c) =>
                 c.remote.toLowerCase().includes(needle) ||
                 c.host.toLowerCase().includes(needle) ||
-                c.local.toLowerCase().includes(needle)
+                c.local.toLowerCase().includes(needle) ||
+                (c.cc && (c.cc.toLowerCase().includes(needle) || countryName(c.cc, LANG).toLowerCase().includes(needle)))
             )
         )
       : groups;
@@ -905,13 +1202,15 @@ views.monitor = async (root) => {
     }
 
     body.innerHTML = show
-      .map((g) => {
+      .map((g, gIdx) => {
         const gkey = `${g.pid}|${g.name}`;
         const open = monExpanded.has(gkey) || (!monTouched && g.established > 0);
+        const ccs = [...new Set(g.conns.map((c) => c.cc).filter((x) => x && x !== "LAN"))].slice(0, 4);
         const marks =
+          (ccs.length ? `<span class="proc-flags">${ccs.map((cc) => flagSvg(cc, LANG, false)).join("")}</span>` : "") +
           (g.block_out ? `<span class="tag block">${t("mon.blocked")}</span>` : "") +
-          (g.listening ? `<span class="tag lis">⇄ ${g.listening}</span>` : "") +
-          (g.established ? `<span class="tag est">↑↓ ${g.established}</span>` : "") +
+          (g.listening ? `<span class="tag lis">${g.listening}</span>` : "") +
+          (g.established ? `<span class="tag est">${g.established}</span>` : "") +
           `<span class="tag">${g.conns.length}</span>`;
         const sys = g.pid <= 4 ? `<span class="tag">SYS</span>` : "";
         return `<div class="proc" data-g="${esc(gkey)}">
@@ -922,16 +1221,19 @@ views.monitor = async (root) => {
               <div class="proc-path">${esc(g.path || ("PID " + g.pid))}</div>
             </div>
             <div class="proc-marks">${marks}</div>
-            ${
-              g.path
-                ? `<button class="btn danger sm" data-block="${esc(g.path)}" ${g.block_out ? "disabled" : ""}>${t("mon.block")}</button>`
-                : ""
-            }
-            <span class="proc-arrow">${open ? "▾" : "▸"}</span>
+            <div class="proc-acts">
+              <button class="btn sm web-btn" data-web="${gIdx}" title="${t("mon.web")}">${ico("web")}<span>${t("web.btn")}</span></button>
+              ${
+                g.path
+                  ? `<button class="btn danger sm" data-block="${esc(g.path)}" ${g.block_out ? "disabled" : ""}>${ico("ban")}<span>${t("mon.block")}</span></button>`
+                  : ""
+              }
+            </div>
+            <span class="proc-arrow">${ico(open ? "chevDown" : "chevRight")}</span>
           </div>
           ${
             open
-              ? `<table class="table conn-table"><tbody>${g.conns.map(connRow).join("")}</tbody></table>`
+              ? `<div class="table-wrap"><table class="table conn-table"><tbody>${g.conns.map((c) => connRow(c, gIdx)).join("")}</tbody></table></div>`
               : ""
           }
         </div>`;
@@ -940,7 +1242,7 @@ views.monitor = async (root) => {
 
     body.querySelectorAll("[data-tgl]").forEach((h) => {
       h.onclick = (e) => {
-        if (e.target.closest("[data-block]")) return;
+        if (e.target.closest("[data-block],[data-web]")) return;
         monTouched = true;
         const k = h.dataset.tgl;
         if (monExpanded.has(k)) monExpanded.delete(k);
@@ -953,7 +1255,19 @@ views.monitor = async (root) => {
         await call("firewall_block", { path: b.dataset.block, direction: "out" });
         toast(t("toast.applied"));
         lastKey = "";
-        draw();
+        draw(true);
+      };
+    });
+    body.querySelectorAll("[data-web]").forEach((b) => {
+      b.onclick = () => {
+        const g = show[+b.dataset.web];
+        if (g) openWeb({ pid: g.pid, name: g.name, path: g.path });
+      };
+    });
+    body.querySelectorAll("tr[data-mg]").forEach((tr) => {
+      tr.onclick = () => {
+        const g = show[+tr.dataset.mg];
+        if (g) openWeb({ pid: g.pid, name: g.name, path: g.path, focusIp: tr.dataset.ip || "" });
       };
     });
     fillIcons(body);
@@ -978,22 +1292,24 @@ let evTimer = null;
 let evFilter = "all";
 views.events = async (root) => {
   root.innerHTML = `
-    <div class="hero">
-      <div class="hero-left">
-        <div class="hero-ico">⧉</div>
-        <div><h3>${t("ev.title")}</h3><div class="hint">${t("ev.desc")}</div></div>
+    <div class="page-wrap">
+      <div class="hero">
+        <div class="hero-left">
+          <div class="hero-ico">${ico("history")}</div>
+          <div><h3>${t("ev.title")}</h3><div class="hint">${t("ev.desc")}</div></div>
+        </div>
+        <div class="hero-right">
+          ${searchBox("evQ", t("ev.search"))}
+          <button class="btn sm" id="evClear">${ico("trash")}<span>${t("ev.clear")}</span></button>
+        </div>
       </div>
-      <div class="hero-right">
-        <input class="search" id="evQ" placeholder="${t("ev.search")}">
-        <button class="btn sm" id="evClear">${t("ev.clear")}</button>
+      <div class="fchips" id="evChips">
+        ${["all", "conn", "block", "system"]
+          .map((f) => `<button class="fchip ${evFilter === f ? "on" : ""}" data-f="${f}">${t("ev.f." + f)}</button>`)
+          .join("")}
       </div>
+      <div id="evBody"></div>
     </div>
-    <div class="fchips" id="evChips">
-      ${["all", "conn", "block", "system"]
-        .map((f) => `<button class="fchip ${evFilter === f ? "on" : ""}" data-f="${f}">${t("ev.f." + f)}</button>`)
-        .join("")}
-    </div>
-    <div id="evBody"></div>
   `;
 
   const body = root.querySelector("#evBody");
@@ -1024,10 +1340,11 @@ views.events = async (root) => {
         (!needle ||
           e.process.toLowerCase().includes(needle) ||
           e.remote.toLowerCase().includes(needle) ||
-          e.host.toLowerCase().includes(needle) ||
-          e.path.toLowerCase().includes(needle))
+          e.path.toLowerCase().includes(needle) ||
+          e.detail.toLowerCase().includes(needle))
     );
-    const key = JSON.stringify(rows.map((e) => [e.ts, e.kind, e.remote, e.host]));
+    await ensureFlags(rows.slice(0, 200).map((e) => e.remote));
+    const key = JSON.stringify(rows.map((e) => [e.ts, e.kind, e.remote, e.host, ccOf(e.remote)]));
     if (key === lastKey && !force) return;
     lastKey = key;
 
@@ -1035,20 +1352,26 @@ views.events = async (root) => {
       body.innerHTML = `<div class="empty">${t("ev.empty")}</div>`;
       return;
     }
-    body.innerHTML = `<table class="table"><tbody>${rows
-      .map(
-        (e) => `<tr>
-        <td class="mono ev-ts">${fmtTs(e.ts)}</td>
-        <td><span class="pill k-${kindOf(e.kind)}">${esc(kindLabel(e.kind))}</span></td>
-        <td class="ev-proc"><div class="ev-pwrap">${iconTag(e.path, e.process)}<div>
-          <div class="ev-pname" title="${esc(e.path)}">${esc(e.process || "—")}</div>
-          ${e.pid ? `<div class="ev-ppid">PID ${e.pid}</div>` : ""}
-        </div></div></td>
-        <td class="mono">${esc(e.remote || "—")}${e.host ? `<div class="host" title="${esc(e.host)}">${esc(e.host)}</div>` : ""}</td>
-        <td class="hint">${esc(e.detail || "")}</td>
-      </tr>`
-      )
-      .join("")}</tbody></table>`;
+    body.innerHTML = `<div class="table-wrap"><table class="table"><tbody>${rows
+      .map((e, idx) => {
+        const canWeb = (kindOf(e.kind) === "conn" || kindOf(e.kind) === "block") && (e.path || e.process);
+        return `<tr ${canWeb ? `class="ev-click" data-ev="${idx}" title="${t("ev.webHint")}"` : ""}>
+          <td class="mono ev-ts">${fmtTs(e.ts)}</td>
+          <td><span class="pill k-${kindOf(e.kind)}">${esc(kindLabel(e.kind))}</span></td>
+          <td class="ev-proc"><div class="ev-pwrap">${iconTag(e.path, e.process)}<div>
+            <div class="ev-pname" title="${esc(e.path)}">${esc(e.process || "—")}</div>
+            ${e.pid ? `<div class="ev-ppid mono">PID ${e.pid}</div>` : ""}
+          </div></div></td>
+          <td class="mono"><span class="ep-cell">${flagBadge(e.remote)}<span>${esc(e.remote || "—")}</span></span></td>
+          <td class="hint">${esc(e.detail || "")}</td>
+          <td style="width:38px">${canWeb ? `<button class="icon-btn xs" data-evweb="${idx}" title="${t("mon.web")}">${ico("web")}</button>` : ""}</td>
+        </tr>`;
+      })
+      .join("")}</tbody></table></div>`;
+
+    body.querySelectorAll("[data-ev]").forEach((tr) => {
+      tr.onclick = () => openEventWeb(rows[+tr.dataset.ev]);
+    });
     fillIcons(body);
   };
 
@@ -1087,10 +1410,10 @@ views.privacy = async (root) => {
   let html = `
     <div class="hero">
       <div class="hero-left">
-        <div class="hero-ico">◈</div>
+        <div class="hero-ico">${ico("lock")}</div>
         <div><h3>${t("priv.title")}</h3><div class="hint">${t("priv.desc")}</div></div>
       </div>
-      <button class="btn primary" id="recommended">${t("action.applyRecommended")}</button>
+      <button class="btn primary" id="recommended">${ico("shieldCheck")}<span>${t("action.applyRecommended")}</span></button>
     </div>`;
 
   order.forEach((cat) => {
@@ -1121,7 +1444,7 @@ views.privacy = async (root) => {
         await call("privacy_set", { id: el.dataset.id, on: el.checked });
         toast(el.checked ? t("toast.applied") : t("toast.reverted"));
       } catch {
-        el.checked = !el.checked; // revert UI on failure
+        el.checked = !el.checked;
       }
     };
   });
@@ -1139,7 +1462,7 @@ views.updates = async (root) => {
   root.innerHTML = `
     <div class="hero">
       <div class="hero-left">
-        <div class="hero-ico">↻</div>
+        <div class="hero-ico">${ico("updates")}</div>
         <div><h3>${t("upd.title")}</h3><div class="hint">${t("upd.desc")}</div></div>
       </div>
       <label class="switch">
@@ -1154,19 +1477,25 @@ views.updates = async (root) => {
         }</span>
         <span class="lbl">${t("upd.status")}</span>
       </div>
-      <p class="hint" style="margin-top:14px;color:var(--warn)">⚠ ${t("upd.warn")}</p>
+      <p class="hint warn-line">${ico("warn")}<span>${t("upd.warn")}</span></p>
     </div>
   `;
   root.querySelector("#updToggle").onchange = async (e) => {
     const el = e.target;
-    if (el.checked) {
-      if (!confirm(t("confirm.updates"))) {
-        el.checked = false;
-        return;
+    try {
+      if (el.checked) {
+        if (!confirm(t("confirm.updates"))) {
+          el.checked = false;
+          return;
+        }
+        await call("updates_block");
+      } else {
+        await call("updates_unblock");
       }
-      await call("updates_block").catch(() => (el.checked = false));
-    } else {
-      await call("updates_unblock").catch(() => (el.checked = true));
+    } catch {
+      el.checked = !el.checked;
+      views.updates(root);
+      return;
     }
     toast(t("toast.applied"));
     views.updates(root);
@@ -1180,14 +1509,21 @@ views.hosts = async (root) => {
   const sel = { telemetry: true, ads: true, trackers: true };
 
   const render2 = async () => {
-    const count = await invoke("hosts_count", sel).catch(() => 0);
+    const count = await invoke("hosts_count", { ...sel, aggressive: false }).catch(() => 0);
     root.querySelector("#hcount").textContent = count;
+    const acount = await invoke("hosts_count", {
+      telemetry: false,
+      ads: false,
+      trackers: false,
+      aggressive: true,
+    }).catch(() => 0);
+    root.querySelector("#hacount").textContent = acount;
   };
 
   root.innerHTML = `
     <div class="hero">
       <div class="hero-left">
-        <div class="hero-ico">▨</div>
+        <div class="hero-ico">${ico("hosts")}</div>
         <div><h3>${t("hosts.title")}</h3><div class="hint">${t("hosts.desc")}</div></div>
       </div>
       <span class="pill ${applied ? "est" : ""}">${
@@ -1200,8 +1536,16 @@ views.hosts = async (root) => {
       <label class="checkline"><input type="checkbox" id="c-tr" checked> ${t("hosts.trackers")}</label>
       <p class="hint" style="margin-top:12px">${t("hosts.count")} <b id="hcount">—</b></p>
       <div class="toolbar" style="margin:16px 0 0">
-        <button class="btn primary" id="applyHosts">${t("action.apply")}</button>
-        <button class="btn danger" id="restoreHosts">${t("action.revert")}</button>
+        <button class="btn primary" id="applyHosts">${ico("check")}<span>${t("action.apply")}</span></button>
+        <button class="btn danger" id="restoreHosts">${ico("refresh")}<span>${t("action.revert")}</span></button>
+      </div>
+      <div class="aggr-block">
+        <div class="aggr-title">${ico("warn")}<span>${t("hosts.aggressive")}</span></div>
+        <p class="hint">${t("hosts.aggressiveDesc")}</p>
+        <p class="hint" style="margin-top:8px">${t("hosts.aggressiveCount")} <b id="hacount">—</b></p>
+        <div class="toolbar" style="margin:10px 0 0">
+          <button class="btn danger" id="applyAggr">${ico("shieldOff")}<span>${t("hosts.aggressiveApply")}</span></button>
+        </div>
       </div>
     </div>
   `;
@@ -1214,7 +1558,13 @@ views.hosts = async (root) => {
     };
   });
   root.querySelector("#applyHosts").onclick = async () => {
-    await call("hosts_apply", sel);
+    await call("hosts_apply", { ...sel, aggressive: false });
+    toast(t("toast.applied"));
+    views.hosts(root);
+  };
+  root.querySelector("#applyAggr").onclick = async () => {
+    if (!confirm(t("confirm.hostsAggressive"))) return;
+    await call("hosts_apply", { ...sel, aggressive: true });
     toast(t("toast.applied"));
     views.hosts(root);
   };
@@ -1226,14 +1576,257 @@ views.hosts = async (root) => {
   render2();
 };
 
-// Defender — reversible disable (policies + services + tasks)
-views.defender = async (root) => {
-  const status = await invoke("defender_status").catch(() => "unknown");
-  const off = status === "on"; // "on" = hardening applied = Defender disabled
+// Cleaner — registry sweep for dead references, Wise/CCleaner-style.
+views.cleaner = async (root) => {
+  const backups = await invoke("cleaner_backups").catch(() => []);
   root.innerHTML = `
     <div class="hero">
       <div class="hero-left">
-        <div class="hero-ico">⛨</div>
+        <div class="hero-ico">${ico("broom")}</div>
+        <div><h3>${t("cl.title")}</h3><div class="hint">${t("cl.desc")}</div></div>
+      </div>
+      <button class="btn primary" id="clScan">${ico("search")}<span>${t("cl.scan")}</span></button>
+    </div>
+    <div id="clBody"><div class="empty">${t("cl.hint")}</div></div>
+    <div class="card" style="margin-top:14px">
+      <h3>${t("cl.restoreTitle")}</h3>
+      <p class="hint" style="margin:4px 0 10px">${t("cl.restoreDesc")}</p>
+      <div class="toolbar" style="margin:0">
+        <select class="search" id="clBak" ${backups.length ? "" : "disabled"}>
+          ${backups.length
+            ? backups
+                .map((b) => {
+                  const d = b.ts ? new Date(b.ts * 1000).toLocaleString() : "";
+                  return `<option value="${esc(b.name)}">${esc(b.name)} · ${d} · ${b.removed} ${t("cl.removed")}</option>`;
+                })
+                .join("")
+            : `<option value="">${t("cl.noBackups")}</option>`}
+        </select>
+        <button class="btn sm" id="clRestore" ${backups.length ? "" : "disabled"}>${ico("refresh")}<span>${t("cl.restore")}</span></button>
+      </div>
+      <p class="hint" style="margin-top:8px">${t("cl.backupDir")}</p>
+    </div>`;
+
+  const body = root.querySelector("#clBody");
+  root.querySelector("#clRestore").onclick = async () => {
+    const sel = root.querySelector("#clBak");
+    if (!sel || !sel.value) return;
+    if (!confirm(t("cl.confirmRestore"))) return;
+    await call("cleaner_restore", { name: sel.value });
+    toast(t("cl.restored"));
+    views.cleaner(root);
+  };
+
+  root.querySelector("#clScan").onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.querySelector("span").textContent = t("cl.scanning");
+    const findings = await invoke("cleaner_scan").catch(() => null);
+    btn.disabled = false;
+    btn.querySelector("span").textContent = t("cl.rescan");
+    if (!findings) return;
+    if (!findings.length) {
+      body.innerHTML = `<div class="empty">${t("cl.nothing")}</div>`;
+      return;
+    }
+    const cats = {};
+    findings.forEach((f) => (cats[f.category] = cats[f.category] || []).push(f));
+    const order = ["startup", "shareddll", "apppaths", "uninstall", "muicache", "fonts", "soundevents", "help", "history"];
+    let html = `<div class="card">
+      <div class="cl-head">
+        <label class="checkline" style="padding:0"><input type="checkbox" id="clAll" checked> ${t("cl.found")} <b>${findings.length}</b></label>
+        <button class="btn primary sm" id="clFix">${ico("check")}<span>${t("cl.fix")}</span></button>
+      </div>
+      <p class="hint" style="margin:6px 0 12px">${t("cl.warn")}</p>`;
+    order.forEach((cat) => {
+      if (!cats[cat]) return;
+      html += `<div class="section-title">${t("cl.cat." + cat)} <span class="count">${cats[cat].length}</span></div>`;
+      html += cats[cat]
+        .map(
+          (f) => `
+        <label class="cl-item"><input type="checkbox" class="cl-chk" data-id="${esc(f.id)}" checked>
+          <span class="cl-item-main">
+            <span class="cl-item-name">${esc(f.name)}</span>
+            <span class="cl-item-loc mono">${esc(f.location)}${
+              f.category === "history" ? ` — ${t("cl.records")} ${esc(f.detail)}` : f.detail ? ` — ${esc(f.detail)}` : ""
+            }</span>
+          </span>
+        </label>`
+        )
+        .join("");
+    });
+    html += `</div>`;
+    body.innerHTML = html;
+    root.querySelector("#clAll").onchange = (e2) =>
+      body.querySelectorAll(".cl-chk").forEach((c) => (c.checked = e2.target.checked));
+    root.querySelector("#clFix").onclick = async () => {
+      const ids = [...body.querySelectorAll(".cl-chk")].filter((c) => c.checked).map((c) => c.dataset.id);
+      if (!ids.length) return;
+      const r = await call("cleaner_fix", { ids });
+      toast(
+        `${t("cl.fixed")}: ${r.fixed}${r.failed ? ` · ${t("cl.failed")}: ${r.failed}` : ""}${r.backup ? ` · ${t("cl.backup")} ${r.backup}` : ""}`
+      );
+      views.cleaner(root);
+    };
+  };
+};
+
+// Autoruns — list / filter / disable / delete / inspect network web
+let arFilter = "all";
+let arQuery = "";
+views.autorun = async (root) => {
+  const items = await invoke("autorun_list").catch(() => []);
+  const srcTag = (s) => `<span class="tag svc">${t("ar.src." + s) === "ar.src." + s ? s : t("ar.src." + s)}</span>`;
+  const disabledCnt = items.filter((i) => !i.enabled).length;
+
+  root.innerHTML = `
+    <div class="hero">
+      <div class="hero-left">
+        <div class="hero-ico">${ico("rocket")}</div>
+        <div><h3>${t("ar.title")}</h3><div class="hint">${t("ar.desc")}</div></div>
+      </div>
+      <div class="hero-right">
+        ${searchBox("arQ", t("ar.search"), arQuery)}
+        <span class="pill">${items.length} · ${disabledCnt} ${t("ar.off")}</span>
+      </div>
+    </div>
+    <div class="fchips" id="arChips">
+      ${[
+        ["all", t("ev.f.all")],
+        ["reg", t("ar.f.reg")],
+        ["folder", t("ar.f.folder")],
+        ["off", t("ar.f.off")],
+      ]
+        .map(([k, l]) => `<button class="fchip ${arFilter === k ? "on" : ""}" data-af="${k}">${l}</button>`)
+        .join("")}
+    </div>
+    <div id="arBody"></div>
+  `;
+
+  const body = root.querySelector("#arBody");
+  const draw = () => {
+    const q = arQuery.trim().toLowerCase();
+    const list = items.filter((i) => {
+      if (arFilter === "reg" && !i.source.startsWith("hk")) return false;
+      if (arFilter === "folder" && !i.source.startsWith("startup")) return false;
+      if (arFilter === "off" && i.enabled) return false;
+      if (q) {
+        const hay = `${i.name} ${i.desc} ${i.publisher} ${i.command}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (!list.length) {
+      body.innerHTML = `<div class="empty">${t("ar.empty")}</div>`;
+      return;
+    }
+
+    body.innerHTML = list
+      .map(
+        (i, idx) => `
+      <div class="row ar-item ${i.enabled ? "" : "ar-off"}">
+        <div class="ar-ico">${iconTag(i.exe, i.name)}</div>
+        <div class="row-main" style="min-width:0;flex:1">
+          <div class="row-title"><span>${esc(i.name)}</span> ${srcTag(i.source)}</div>
+          ${i.desc ? `<div class="ar-desc" title="${esc(i.desc)}">${esc(i.desc)}</div>` : ""}
+          <div class="row-desc ar-cmd mono" title="${esc(i.command)}">${esc(i.command)}</div>
+          ${i.publisher ? `<div class="ar-pub">${ico("building")}<span>${esc(i.publisher)}</span></div>` : ""}
+        </div>
+        <div class="ar-actions">
+          ${i.exe ? `<button class="icon-btn xs" data-arweb="${idx}" title="${t("mon.web")}">${ico("web")}</button>` : ""}
+          <label class="switch"><input type="checkbox" data-id="${i.id}" ${i.enabled ? "checked" : ""}><span class="slider"></span></label>
+          <button class="icon-btn xs danger-ico" data-del="${i.id}" title="${t("ar.del")}">${ico("trash")}</button>
+        </div>
+      </div>`
+      )
+      .join("");
+
+    fillIcons(body);
+    body.querySelectorAll("[data-arweb]").forEach((b) => {
+      b.onclick = () => {
+        const it = list[+b.dataset.arweb];
+        if (it) openWeb({ name: it.name, path: it.exe });
+      };
+    });
+    body.querySelectorAll("input[data-id]").forEach((el) => {
+      el.onchange = async () => {
+        try {
+          await call("autorun_set", { id: el.dataset.id, on: el.checked });
+          toast(el.checked ? t("ar.enabled") : t("ar.disabledToast"));
+          views.autorun(root);
+        } catch {
+          el.checked = !el.checked;
+        }
+      };
+    });
+    body.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = async () => {
+        const item = items.find((i) => i.id === b.dataset.del);
+        if (!confirm(t("confirm.autorunDel").replace("%s", item ? item.name : b.dataset.del))) return;
+        await call("autorun_delete", { id: b.dataset.del });
+        toast(t("ar.deleted"));
+        views.autorun(root);
+      };
+    });
+  };
+
+  root.querySelectorAll("[data-af]").forEach((b) => {
+    b.onclick = () => {
+      arFilter = b.dataset.af;
+      root.querySelectorAll("[data-af]").forEach((x) => x.classList.toggle("on", x === b));
+      draw();
+    };
+  });
+  root.querySelector("#arQ").oninput = (e) => {
+    arQuery = e.target.value;
+    draw();
+  };
+  draw();
+};
+
+// LAN devices — ARP table snapshot with LAN/country badges
+views.devices = async (root) => {
+  const draw = async () => {
+    const list = await invoke("lan_devices").catch(() => []);
+    const devs = list.filter((d) => !d.ip.startsWith("224.") && !d.ip.startsWith("239.") && !d.ip.endsWith(".255"));
+    await ensureFlags(devs.map((d) => d.ip));
+    const rows = devs
+      .map(
+        (d) => `<tr>
+        <td class="mono"><span class="ep-cell">${flagBadge(d.ip)}<span>${esc(d.ip)}</span></span></td>
+        <td class="mono">${esc(d.mac)}</td>
+        <td><span class="tag svc">${t("dev." + d.kind) === "dev." + d.kind ? d.kind : t("dev." + d.kind)}</span></td>
+      </tr>`
+      )
+      .join("");
+    root.innerHTML = `
+      <div class="card">
+        <div class="toolbar" style="margin:0 0 12px">
+          <span class="hint">${t("dev.desc")}</span>
+          <div class="spacer"></div>
+          <button class="btn sm" id="devRe">${ico("refresh")}<span>${t("action.refresh")}</span></button>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>${t("dev.ip")}</th><th>${t("dev.mac")}</th><th>${t("dev.kind")}</th></tr></thead>
+            <tbody>${rows || `<tr><td colspan="3" class="empty">${t("dev.empty")}</td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>`;
+    root.querySelector("#devRe").onclick = draw;
+  };
+  await draw();
+};
+
+// Defender — reversible disable (policies + services + tasks)
+views.defender = async (root) => {
+  const status = await invoke("defender_status").catch(() => "unknown");
+  const off = status === "on";
+  root.innerHTML = `
+    <div class="hero">
+      <div class="hero-left">
+        <div class="hero-ico">${ico("shield")}</div>
         <div><h3>${t("def.title")}</h3><div class="hint">${t("def.desc")}</div></div>
       </div>
       <label class="switch">
@@ -1248,9 +1841,9 @@ views.defender = async (root) => {
         }</span>
         <span class="lbl">${t("def.status")}</span>
       </div>
-      <p class="hint warn-line">⚠ ${t("def.warn")}</p>
-      <p class="hint">${t("def.tamper")}</p>
-      <p class="hint">${t("def.reboot")}</p>
+      <p class="hint warn-line">${ico("warn")}<span>${t("def.warn")}</span></p>
+      <p class="hint" style="margin-top:6px">${t("def.tamper")}</p>
+      <p class="hint" style="margin-top:4px">${t("def.reboot")}</p>
       <div class="section-title">${t("def.changes")}</div>
       <ul class="def-list">
         <li>${t("def.c1")}</li>
@@ -1262,14 +1855,20 @@ views.defender = async (root) => {
   `;
   root.querySelector("#defToggle").onchange = async (e) => {
     const el = e.target;
-    if (el.checked) {
-      if (!confirm(t("confirm.defender"))) {
-        el.checked = false;
-        return;
+    try {
+      if (el.checked) {
+        if (!confirm(t("confirm.defender"))) {
+          el.checked = false;
+          return;
+        }
+        await call("defender_set", { disabled: true });
+      } else {
+        await call("defender_set", { disabled: false });
       }
-      await call("defender_set", { disabled: true }).catch(() => (el.checked = false));
-    } else {
-      await call("defender_set", { disabled: false }).catch(() => (el.checked = true));
+    } catch {
+      el.checked = !el.checked;
+      views.defender(root);
+      return;
     }
     toast(t("toast.applied"));
     views.defender(root);
@@ -1291,22 +1890,22 @@ views.bypass = async (root) => {
   if (!installed) {
     root.innerHTML = `
       <div class="hero"><div class="hero-left">
-        <div class="hero-ico">⤢</div>
+        <div class="hero-ico">${ico("bypass")}</div>
         <div><h3>${t("bp.title")}</h3><div class="hint">${t("bp.desc")}</div></div>
       </div></div>
       <div class="card">
         <h3>${t("bp.needTools")}</h3>
         <p class="hint" style="margin:8px 0 12px;line-height:1.6">${t("bp.installHint")}</p>
         <div class="toolbar" style="margin:0">
-          <button class="btn primary" id="bpInstall">${t("bp.download")}</button>
-          <button class="btn" id="bpOpen">${t("bp.openDir")}</button>
+          <button class="btn primary" id="bpInstall">${ico("updates")}<span>${t("bp.download")}</span></button>
+          <button class="btn" id="bpOpen">${ico("folder")}<span>${t("bp.openDir")}</span></button>
         </div>
         <p class="hint" id="bpLog" style="margin-top:10px;white-space:pre-wrap"></p>
       </div>`;
     root.querySelector("#bpInstall").onclick = async (e) => {
-      const b = e.target;
+      const b = e.currentTarget;
       b.disabled = true;
-      b.textContent = t("bp.downloading");
+      b.querySelector("span").textContent = t("bp.downloading");
       try {
         const log = await call("bypass_install");
         root.querySelector("#bpLog").textContent = log || "";
@@ -1315,7 +1914,7 @@ views.bypass = async (root) => {
       } catch (err) {
         root.querySelector("#bpLog").textContent = String(err);
         b.disabled = false;
-        b.textContent = t("bp.download");
+        b.querySelector("span").textContent = t("bp.download");
       }
     };
     root.querySelector("#bpOpen").onclick = () => invoke("bypass_open_dir");
@@ -1330,10 +1929,10 @@ views.bypass = async (root) => {
         <select class="search" id="bpBat" ${running ? "disabled" : ""}>
           ${s.strategies.map((b) => `<option ${s.detail === b ? "selected" : ""}>${esc(b)}</option>`).join("")}
         </select>
-        <button class="btn primary sm" id="bpZStart" ${running || !s.strategies.length ? "disabled" : ""}>${t("dbg.start")}</button>
-        <button class="btn danger sm" id="bpZStop" ${running ? "" : "disabled"}>${t("dbg.stop")}</button>
+        <button class="btn primary sm" id="bpZStart" ${running || !s.strategies.length ? "disabled" : ""}>${ico("play")}<span>${t("dbg.start")}</span></button>
+        <button class="btn danger sm" id="bpZStop" ${running ? "" : "disabled"}>${ico("stop")}<span>${t("dbg.stop")}</span></button>
       </div>
-      ${!s.windivert ? `<p class="hint warn-line">⚠ ${t("bp.noWindivert")}</p>` : ""}
+      ${!s.windivert ? `<p class="hint warn-line">${ico("warn")}<span>${t("bp.noWindivert")}</span></p>` : ""}
     </div>` : "";
 
   const dpiArgs = localStorage.getItem("wg.byedpi.args") || BYEDPI_DEFAULT_ARGS;
@@ -1343,26 +1942,25 @@ views.bypass = async (root) => {
       <p class="hint" style="margin:4px 0 10px">${t("bp.byedpiHint")}</p>
       <input class="search wide" id="bpArgs" value="${esc(dpiArgs)}" ${running ? "disabled" : ""}>
       <div class="toolbar" style="margin-top:10px;margin-bottom:0">
-        <button class="btn primary sm" id="bpBStart" ${running ? "disabled" : ""}>${t("dbg.start")}</button>
-        <button class="btn danger sm" id="bpBStop" ${running ? "" : "disabled"}>${t("dbg.stop")}</button>
+        <button class="btn primary sm" id="bpBStart" ${running ? "disabled" : ""}>${ico("play")}<span>${t("dbg.start")}</span></button>
+        <button class="btn danger sm" id="bpBStop" ${running ? "" : "disabled"}>${ico("stop")}<span>${t("dbg.stop")}</span></button>
         <label class="checkline" style="padding:0"><input type="checkbox" id="bpProxy" ${s.proxy ? "checked" : ""}> ${t("bp.sysproxy")}</label>
       </div>
     </div>` : "";
 
   root.innerHTML = `
     <div class="hero"><div class="hero-left">
-      <div class="hero-ico">⤢</div>
+      <div class="hero-ico">${ico("bypass")}</div>
       <div><h3>${t("bp.title")}</h3><div class="hint">${t("bp.desc")}</div></div>
     </div>${enginePill}</div>
-    ${zapretCard}
-    ${byedpiCard}
-    <div class="card">
+    <div class="bp-grid">${zapretCard}${byedpiCard}</div>
+    <div class="card" style="margin-top:14px">
       <div class="toolbar" style="margin:0">
-        <button class="btn sm" id="bpOpen">${t("bp.openDir")}</button>
-        <button class="btn sm" id="bpRe">${t("action.refresh")}</button>
-        <button class="btn sm" id="bpUpdate">${t("bp.reinstall")}</button>
+        <button class="btn sm" id="bpOpen">${ico("folder")}<span>${t("bp.openDir")}</span></button>
+        <button class="btn sm" id="bpRe">${ico("refresh")}<span>${t("action.refresh")}</span></button>
+        <button class="btn sm" id="bpUpdate">${ico("updates")}<span>${t("bp.reinstall")}</span></button>
       </div>
-      <p class="hint" style="margin-top:8px">${esc(s.tools_dir)}</p>
+      <p class="hint mono" style="margin-top:8px">${esc(s.tools_dir)}</p>
     </div>`;
 
   if (s.zapret) {
@@ -1405,27 +2003,33 @@ views.bypass = async (root) => {
   root.querySelector("#bpOpen").onclick = () => invoke("bypass_open_dir");
   root.querySelector("#bpRe").onclick = () => views.bypass(root);
   root.querySelector("#bpUpdate").onclick = async (e) => {
-    e.target.disabled = true;
+    e.currentTarget.disabled = true;
     try { await call("bypass_install"); toast(t("bp.installed")); } catch {}
     views.bypass(root);
   };
 };
 
-// Protect = grouped tweaks (privacy / updates / hosts / defender / bypass)
+// Protect = grouped tweaks with vector subtab icons
 let curProtect = "privacy";
 views.protect = async (root) => {
   const items = [
-    { id: "privacy", label: t("nav.privacy") },
-    { id: "updates", label: t("nav.updates") },
-    { id: "hosts", label: t("nav.hosts") },
-    { id: "defender", label: t("nav.defender") },
-    { id: "bypass", label: t("nav.bypass") },
+    { id: "privacy", ic: "lock", label: t("nav.privacy") },
+    { id: "cleaner", ic: "broom", label: t("nav.cleaner") },
+    { id: "autorun", ic: "rocket", label: t("nav.autorun") },
+    { id: "updates", ic: "updates", label: t("nav.updates") },
+    { id: "hosts", ic: "hosts", label: t("nav.hosts") },
+    { id: "defender", ic: "shield", label: t("nav.defender") },
+    { id: "bypass", ic: "bypass", label: t("nav.bypass") },
   ];
   root.innerHTML = `
-    <div class="gw-subtabs">
-      ${items.map((i) => `<button class="sub ${i.id === curProtect ? "active" : ""}" data-p="${i.id}">${i.label}</button>`).join("")}
+    <div class="page-wrap">
+      <div class="gw-subtabs">
+        <div class="subtab-strip">
+          ${items.map((i) => `<button class="sub ${i.id === curProtect ? "active" : ""}" data-p="${i.id}">${ico(i.ic)}<span>${i.label}</span></button>`).join("")}
+        </div>
+      </div>
+      <div id="pBody"></div>
     </div>
-    <div id="pBody"></div>
   `;
   const body = root.querySelector("#pBody");
   const draw = () => views[curProtect](body);
@@ -1469,8 +2073,72 @@ async function render(view) {
   }
 }
 
+// ---------- new-connection notifications ----------
+const notif = TAURI.notification;
+let notifSettings = null;
+async function osNotify(title, body) {
+  if (!notif) return;
+  try {
+    let granted = await notif.isPermissionGranted();
+    if (!granted) granted = (await notif.requestPermission()) === "granted";
+    if (granted) notif.sendNotification({ title, body });
+  } catch {}
+}
+async function startNotifier() {
+  const refreshSettings = async () => {
+    try { notifSettings = await invoke("settings_get"); } catch {}
+  };
+  await refreshSettings();
+  let tick = 0;
+  setInterval(async () => {
+    tick++;
+    if (tick % 8 === 0) await refreshSettings();
+    let events = [];
+    try { events = await invoke("net_events"); } catch { return; }
+    if (!events.length || !notifSettings || !notifSettings.notifications) return;
+    const shown = events.filter(
+      (e) => notifSettings.alerts && notifSettings.alerts[e.kind]
+    );
+    if (!shown.length) return;
+    const describe = (e) => {
+      const legacy = e.kind === "new_app" ? "notify.newApp" : e.kind === "new_connection" ? "notify.newConn" : null;
+      const titleKey = legacy || "notify." + e.kind;
+      const title = STRINGS[titleKey] ? t(titleKey) : t("notify.generic");
+      const body = e.detail || (e.remote ? `${e.process} → ${e.remote}` : e.process);
+      return { title, body, ev: e };
+    };
+    if (shown.length <= 2) {
+      for (const e of shown) {
+        const { title, body } = describe(e);
+        toast(`${title}: ${body}`, "ok", () => openEventWeb(e));
+        osNotify(title, body);
+      }
+    } else {
+      const items = shown.slice(0, 4).map((e) => describe(e));
+      const rest = shown.length - items.length;
+      const body = items.map((i) => `${i.title}: ${i.body}`).join("\n") + (rest ? `\n… +${rest}` : "");
+      toast(`${t("notify.batch")}: ${shown.length}`, "ok", () => render("events"));
+      osNotify(t("notify.batch"), body);
+    }
+  }, 4000);
+}
+
 // ---------- boot ----------
 async function boot() {
+  initWeb({
+    invoke,
+    call,
+    toast,
+    t,
+    esc,
+    fmtBytes,
+    iconTag,
+    fillIcons,
+    getIconUrl,
+    fetchIcon,
+    getLang: () => LANG,
+  });
+
   await loadLang(LANG);
 
   document.querySelectorAll(".tab").forEach((n) => {
@@ -1495,40 +2163,6 @@ async function boot() {
 
   render("dashboard");
   startNotifier();
-}
-
-// ---------- new-connection notifications ----------
-const notif = TAURI.notification;
-let notifSettings = null;
-async function osNotify(title, body) {
-  if (!notif) return;
-  try {
-    let granted = await notif.isPermissionGranted();
-    if (!granted) granted = (await notif.requestPermission()) === "granted";
-    if (granted) notif.sendNotification({ title, body });
-  } catch {}
-}
-async function startNotifier() {
-  const refreshSettings = async () => {
-    try { notifSettings = await invoke("settings_get"); } catch {}
-  };
-  await refreshSettings();
-  let tick = 0;
-  setInterval(async () => {
-    tick++;
-    if (tick % 8 === 0) await refreshSettings();
-    let events = [];
-    try { events = await invoke("net_events"); } catch { return; }
-    if (!events.length || !notifSettings || !notifSettings.notifications) return;
-    for (const e of events) {
-      const allowed = notifSettings.alerts && notifSettings.alerts[e.kind];
-      if (!allowed) continue;
-      const title = e.kind === "new_app" ? t("notify.newApp") : t("notify.newConn");
-      const body = `${e.process} → ${e.remote}`;
-      toast(`${title}: ${body}`);
-      osNotify(title, body);
-    }
-  }, 4000);
 }
 
 boot();

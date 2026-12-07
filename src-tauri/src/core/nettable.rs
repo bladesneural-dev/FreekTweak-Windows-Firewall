@@ -20,6 +20,14 @@ pub struct UdpRow {
     pub pid: u32,
 }
 
+#[derive(Debug, Clone)]
+pub struct ArpRow {
+    pub ip: String,
+    pub mac: String,
+    /// "dynamic" | "static" | "other"
+    pub kind: &'static str,
+}
+
 /// dotted-quad decode: dwLocalAddr stores the first octet in the low byte.
 fn ip(be_dword: u32) -> String {
     Ipv4Addr::from(be_dword.to_le_bytes()).to_string()
@@ -136,6 +144,44 @@ mod imp {
         }
     }
 
+    /// ARP/neighbor table — the LAN devices this host has talked to.
+    /// `arp -a` without spawning a process.
+    pub fn arp_rows() -> Vec<ArpRow> {
+        unsafe {
+            let mut size: u32 = 0;
+            GetIpNetTable(std::ptr::null_mut(), &mut size, 0);
+            if size == 0 {
+                return Vec::new();
+            }
+            let mut buf = vec![0u8; size as usize];
+            if GetIpNetTable(buf.as_mut_ptr() as *mut MIB_IPNETTABLE, &mut size, 0) != 0 {
+                return Vec::new();
+            }
+            let t = &*(buf.as_ptr() as *const MIB_IPNETTABLE);
+            let rows = std::slice::from_raw_parts(t.table.as_ptr(), t.dwNumEntries as usize);
+            rows.iter()
+                .filter(|r| r.dwPhysAddrLen > 0 && r.dwPhysAddrLen <= 8)
+                .filter(|r| r.Anonymous.dwType == 3 || r.Anonymous.dwType == 4)
+                .map(|r| {
+                    let mac = r.bPhysAddr[..r.dwPhysAddrLen as usize]
+                        .iter()
+                        .map(|b| format!("{:02X}", b))
+                        .collect::<Vec<_>>()
+                        .join(":");
+                    ArpRow {
+                        ip: ip(r.dwAddr),
+                        mac,
+                        kind: if r.Anonymous.dwType == 4 {
+                            "static"
+                        } else {
+                            "dynamic"
+                        },
+                    }
+                })
+                .collect()
+        }
+    }
+
     /// Sum of received/transmitted bytes across all physical interfaces
     /// (loopback excluded) — same numbers `netstat -e` reports.
     pub fn if_counters() -> Option<(u64, u64)> {
@@ -177,6 +223,9 @@ mod stub {
         Vec::new()
     }
     pub fn udp_rows() -> Vec<UdpRow> {
+        Vec::new()
+    }
+    pub fn arp_rows() -> Vec<ArpRow> {
         Vec::new()
     }
     pub fn if_counters() -> Option<(u64, u64)> {

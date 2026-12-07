@@ -60,6 +60,7 @@ pub fn block() -> CoreResult<()> {
     for t in TASKS {
         let _ = super::privacy_task_apply(t, true);
     }
+    super::watch::note_internal_change();
     super::events::log("updates", "Windows Update", 0, "", "", "blocked");
     Ok(())
 }
@@ -72,6 +73,7 @@ pub fn unblock() -> CoreResult<()> {
     for t in TASKS {
         let _ = super::privacy_task_apply(t, false);
     }
+    super::watch::note_internal_change();
     super::events::log("updates", "Windows Update", 0, "", "", "unblocked");
     Ok(())
 }

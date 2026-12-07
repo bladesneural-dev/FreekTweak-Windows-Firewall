@@ -148,6 +148,7 @@ pub fn disable() -> CoreResult<()> {
     let _ = sc_stop("WinDefend");
     let _ = sc_stop("WdNisSvc");
 
+    super::watch::note_internal_change();
     super::events::log("defender", "Windows Defender", 0, "", "", "disabled");
     if wrote == 0 {
         Err(first_err.unwrap_or(CoreError::Other(
@@ -199,6 +200,7 @@ pub fn enable() -> CoreResult<()> {
     // Kick the service back up; it may need a reboot if drivers were disabled.
     let _ = sc_start("WinDefend");
 
+    super::watch::note_internal_change();
     super::events::log("defender", "Windows Defender", 0, "", "", "enabled");
     Ok(())
 }

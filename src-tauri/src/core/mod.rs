@@ -5,11 +5,15 @@
 //! tri-state (`On` / `Off` / `Unknown`) so the UI can reflect the real
 //! system state instead of a value we merely wrote earlier.
 
+pub mod autorun;
 pub mod bypass;
+pub mod cleaner;
 pub mod debugger;
 pub mod defender;
 pub mod events;
+pub mod fileinfo;
 pub mod firewall;
+pub mod geoip;
 pub mod hosts;
 pub mod icons;
 pub mod monitor;
@@ -23,6 +27,8 @@ pub mod single;
 pub mod stats;
 pub mod svcutil;
 pub mod updates;
+pub mod updater;
+pub mod watch;
 
 use serde::{Deserialize, Serialize};
 

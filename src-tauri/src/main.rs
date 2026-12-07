@@ -77,13 +77,27 @@ fn firewall_list() -> Result<Vec<AppRule>, String> {
 }
 
 #[tauri::command]
-fn firewall_block(path: String, direction: Direction) -> Result<(), String> {
-    core::firewall::block_app(&path, direction).map_err(Into::into)
+fn firewall_block(
+    path: String,
+    direction: Direction,
+    remote: Option<String>,
+) -> Result<(), String> {
+    match remote {
+        Some(ip) => core::firewall::block_endpoint(&path, &ip).map_err(Into::into),
+        None => core::firewall::block_app(&path, direction).map_err(Into::into),
+    }
 }
 
 #[tauri::command]
-fn firewall_unblock(path: String, direction: Direction) -> Result<(), String> {
-    core::firewall::unblock_app(&path, direction).map_err(Into::into)
+fn firewall_unblock(
+    path: String,
+    direction: Direction,
+    remote: Option<String>,
+) -> Result<(), String> {
+    match remote {
+        Some(ip) => core::firewall::unblock_endpoint(&path, &ip).map_err(Into::into),
+        None => core::firewall::unblock_app(&path, direction).map_err(Into::into),
+    }
 }
 
 #[tauri::command]
@@ -117,6 +131,16 @@ fn net_events() -> Vec<core::stats::NetEvent> {
 #[tauri::command]
 fn conn_detail() -> Vec<core::stats::ProcGroup> {
     core::stats::conn_detail()
+}
+
+/// Rich per-program topology (live + historical endpoints, SNI, rules, metadata).
+#[tauri::command]
+fn proc_web(
+    pid: Option<u32>,
+    name: Option<String>,
+    path: Option<String>,
+) -> core::stats::WebDetail {
+    core::stats::proc_web(pid, name, path)
 }
 
 /// PNG data URL of an executable's icon (cached, lazy-loaded by the UI).
@@ -213,6 +237,28 @@ fn bypass_set_proxy(on: bool, addr: String) -> Result<(), String> {
     core::bypass::set_proxy(on, &addr)
 }
 
+// ---------- Registry cleaner ----------
+
+#[tauri::command]
+fn cleaner_scan() -> Vec<core::cleaner::Finding> {
+    core::cleaner::scan_findings()
+}
+
+#[tauri::command]
+fn cleaner_fix(ids: Vec<String>) -> Result<core::cleaner::FixReport, String> {
+    core::cleaner::fix(&ids).map_err(Into::into)
+}
+
+#[tauri::command]
+fn cleaner_backups() -> Vec<core::cleaner::Backup> {
+    core::cleaner::backups()
+}
+
+#[tauri::command]
+fn cleaner_restore(name: String) -> Result<u32, String> {
+    core::cleaner::restore(&name).map_err(Into::into)
+}
+
 // ---------- Hosts blocker ----------
 
 #[tauri::command]
@@ -221,18 +267,75 @@ fn hosts_status() -> TweakState {
 }
 
 #[tauri::command]
-fn hosts_count(telemetry: bool, ads: bool, trackers: bool) -> usize {
-    core::hosts::count(Categories { telemetry, ads, trackers })
+fn hosts_count(telemetry: bool, ads: bool, trackers: bool, aggressive: bool) -> usize {
+    core::hosts::count(Categories {
+        telemetry,
+        ads,
+        trackers,
+        aggressive,
+    })
 }
 
 #[tauri::command]
-fn hosts_apply(telemetry: bool, ads: bool, trackers: bool) -> Result<(), String> {
-    core::hosts::apply(Categories { telemetry, ads, trackers }).map_err(Into::into)
+fn hosts_apply(telemetry: bool, ads: bool, trackers: bool, aggressive: bool) -> Result<(), String> {
+    core::hosts::apply(Categories {
+        telemetry,
+        ads,
+        trackers,
+        aggressive,
+    })
+    .map_err(Into::into)
 }
 
 #[tauri::command]
 fn hosts_restore() -> Result<(), String> {
     core::hosts::restore().map_err(Into::into)
+}
+
+// ---------- Autoruns (startup entries) ----------
+
+#[tauri::command]
+fn autorun_list() -> Vec<core::autorun::AutorunItem> {
+    core::autorun::list()
+}
+
+#[tauri::command]
+fn autorun_set(id: String, on: bool) -> Result<(), String> {
+    core::autorun::set_enabled(&id, on).map_err(Into::into)
+}
+
+#[tauri::command]
+fn autorun_delete(id: String) -> Result<(), String> {
+    core::autorun::delete(&id).map_err(Into::into)
+}
+
+// ---------- System watcher / LAN devices ----------
+
+#[tauri::command]
+fn lan_devices() -> Vec<core::watch::Device> {
+    core::watch::lan_devices()
+}
+
+/// ip → country-flag emoji for a batch of addresses (offline table, plus an
+/// opt-in online lookup when enabled in Settings).
+#[tauri::command]
+fn ip_flags(ips: Vec<String>) -> std::collections::HashMap<String, String> {
+    core::geoip::resolve(&ips)
+}
+
+// ---------- Self-update from GitHub releases ----------
+
+#[tauri::command]
+fn update_check_now() -> Result<core::updater::UpdateInfo, String> {
+    core::updater::check()
+}
+
+/// Download + launch the installer, then quit so it can replace files.
+#[tauri::command]
+fn update_install(app: tauri::AppHandle) -> Result<String, String> {
+    let ver = core::updater::install()?;
+    app.exit(0);
+    Ok(ver)
 }
 
 // ---------- Safety: system restore point ----------
@@ -279,8 +382,9 @@ fn main() {
         return;
     }
 
-    // Kick off the background stats sampler as early as possible.
+    // Kick off the background stats sampler and the system watcher early.
     core::stats::ensure_started();
+    core::watch::ensure_started();
 
     let start_minimized = std::env::args().any(|a| a == "--minimized");
 
@@ -376,6 +480,7 @@ fn main() {
             app_stats,
             net_events,
             conn_detail,
+            proc_web,
             proc_icon,
             settings_get,
             settings_set,
@@ -393,10 +498,21 @@ fn main() {
             bypass_start_byedpi,
             bypass_stop,
             bypass_set_proxy,
+            cleaner_scan,
+            cleaner_fix,
+            cleaner_backups,
+            cleaner_restore,
             hosts_status,
             hosts_count,
             hosts_apply,
             hosts_restore,
+            autorun_list,
+            autorun_set,
+            autorun_delete,
+            lan_devices,
+            ip_flags,
+            update_check_now,
+            update_install,
             create_restore_point,
             events_list,
             events_clear,

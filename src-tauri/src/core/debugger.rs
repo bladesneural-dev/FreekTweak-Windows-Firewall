@@ -28,6 +28,7 @@ pub struct Packet {
     pub proto: String, // "HTTP" | "HTTPS" | "DNS" | "TCP" | "UDP" | "ERR"
     pub pid: u32,
     pub process: String,
+    pub path: String,
     pub info: String, // parsed request line / Host / SNI / DNS name, or ""
     pub size: u32,
 }
@@ -117,7 +118,16 @@ pub fn is_running() -> bool {
 }
 
 pub fn packets() -> Vec<Packet> {
-    state().packets.lock().unwrap().iter().cloned().collect()
+    let pids = super::stats::pid_map();
+    let mut list: Vec<Packet> = state().packets.lock().unwrap().iter().cloned().collect();
+    for pkt in &mut list {
+        if pkt.path.is_empty() && pkt.pid > 0 {
+            if let Some((_, path)) = pids.get(&pkt.pid) {
+                pkt.path = path.clone();
+            }
+        }
+    }
+    list
 }
 
 pub fn clear() {
@@ -145,6 +155,7 @@ fn push_err(e: String) {
         proto: "ERR".into(),
         pid: 0,
         process: "FreekTweak".into(),
+        path: String::new(),
         info: e,
         size: 0,
     });
@@ -169,6 +180,7 @@ fn push_sys(msg: String) {
         proto: "SYS".into(),
         pid: 0,
         process: "FreekTweak".into(),
+        path: String::new(),
         info: msg,
         size: 0,
     });
@@ -309,6 +321,7 @@ fn parse_ipv4(p: &[u8], local: u32, want_pid: u32) -> Option<Packet> {
         proto,
         pid,
         process,
+        path: String::new(),
         info,
         size: p.len() as u32,
     })

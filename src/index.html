@@ -35,13 +35,13 @@
         </nav>
 
         <div class="topnav-right">
-          <div class="lang-switch">
+          <div class="lang-switch" role="group" aria-label="Language">
             <button class="lang-btn active" data-lang="ru">RU</button>
             <button class="lang-btn" data-lang="en">EN</button>
           </div>
           <button class="icon-btn" id="btnRestore" title="Restore point" data-i18n-title="action.restorePoint"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5 5 2.5 11 8.5 11"/><path d="M4.6 16a8.5 8.5 0 1 0 2-8.9L2.5 11"/></svg></button>
           <button class="icon-btn" id="btnSettings" title="Настройки" data-i18n-title="nav.settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="7" x2="19" y2="7"/><circle cx="9" cy="7" r="2.1"/><line x1="5" y1="12" x2="19" y2="12"/><circle cx="15" cy="12" r="2.1"/><line x1="5" y1="17" x2="19" y2="17"/><circle cx="10.5" cy="17" r="2.1"/></svg></button>
-          <div class="admin-badge" id="adminBadge" data-i18n="app.admin">Admin</div>
+          <div class="admin-badge" id="adminBadge"><span class="admin-dot"></span><span data-i18n="app.admin">Админ</span></div>
         </div>
       </header>
 

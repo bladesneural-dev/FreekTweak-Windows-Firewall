@@ -4,7 +4,7 @@
 //! creates is tagged so we can list and remove exactly our own rules without
 //! touching the user's existing ones.
 
-use super::{CoreResult, TweakState};
+use super::{CoreError, CoreResult, TweakState};
 use serde::{Deserialize, Serialize};
 use std::process::Command;
 
@@ -19,6 +19,10 @@ pub struct AppRule {
     pub name: String,
     pub block_out: bool,
     pub block_in: bool,
+    /// When set, the rule only blocks traffic to this remote address
+    /// (per-endpoint block from the connection web view).
+    #[serde(default)]
+    pub remote_ip: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -36,7 +40,19 @@ fn netsh(args: &[&str]) -> CoreResult<std::process::Output> {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    Ok(c.output()?)
+    let out = c.output()?;
+    if out.status.success() {
+        Ok(out)
+    } else {
+        // netsh reports failures (no admin rights, bad args) as localized
+        // text on stdout, usually with stderr empty — check both.
+        let msg = [out.stderr.as_slice(), out.stdout.as_slice()]
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).trim().to_string())
+            .find(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("netsh exited with {}", out.status));
+        Err(CoreError::Other(msg))
+    }
 }
 
 // ---- Fast rule store -------------------------------------------------------
@@ -65,14 +81,16 @@ fn save_store(rules: &[AppRule]) {
     }
 }
 
-fn store_set(path: &str, dir: Direction, on: bool) {
+fn store_set(path: &str, dir: Direction, remote: Option<&str>, on: bool) {
     let mut rules = load_store();
     let name = std::path::Path::new(path)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(path)
         .to_string();
-    let idx = rules.iter().position(|r| r.path.eq_ignore_ascii_case(path));
+    let idx = rules.iter().position(|r| {
+        r.path.eq_ignore_ascii_case(path) && r.remote_ip.as_deref() == remote
+    });
     let entry = match idx {
         Some(i) => &mut rules[i],
         None => {
@@ -81,6 +99,7 @@ fn store_set(path: &str, dir: Direction, on: bool) {
                 name,
                 block_out: false,
                 block_in: false,
+                remote_ip: remote.map(|s| s.to_string()),
             });
             rules.last_mut().unwrap()
         }
@@ -93,7 +112,7 @@ fn store_set(path: &str, dir: Direction, on: bool) {
     save_store(&rules);
 }
 
-fn rule_name(path: &str, dir: Direction) -> String {
+fn rule_name(path: &str, dir: Direction, remote: Option<&str>) -> String {
     let base = std::path::Path::new(path)
         .file_name()
         .and_then(|s| s.to_str())
@@ -102,52 +121,86 @@ fn rule_name(path: &str, dir: Direction) -> String {
         Direction::In => "In",
         Direction::Out => "Out",
     };
-    format!("{TAG} Block {d} - {base}")
+    match remote {
+        Some(ip) => format!("{TAG} Block {d} - {base} @{ip}"),
+        None => format!("{TAG} Block {d} - {base}"),
+    }
 }
 
-/// Add a block rule for one program in the given direction.
-pub fn block_app(path: &str, dir: Direction) -> CoreResult<()> {
-    let name = rule_name(path, dir);
+/// Sanity-check a remote address before it goes on the netsh command line.
+fn valid_remote(ip: &str) -> bool {
+    (ip.parse::<std::net::IpAddr>().is_ok())
+        && ip.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == ':' || c == '-')
+}
+
+fn block(path: &str, dir: Direction, remote: Option<&str>) -> CoreResult<()> {
+    if let Some(ip) = remote {
+        if !valid_remote(ip) {
+            return Err(CoreError::Other(format!("bad remote address: {ip}")));
+        }
+    }
+    // netsh happily creates duplicate same-name rules — don't stack them.
+    if load_store().iter().any(|r| {
+        r.path.eq_ignore_ascii_case(path)
+            && r.remote_ip.as_deref() == remote
+            && match dir {
+                Direction::Out => r.block_out,
+                Direction::In => r.block_in,
+            }
+    }) {
+        return Ok(());
+    }
+    let name = rule_name(path, dir, remote);
     let dir_arg = match dir {
         Direction::In => "dir=in",
         Direction::Out => "dir=out",
     };
     let prog = format!("program={path}");
-    netsh(&[
+    let name_arg = format!("name={name}");
+    let rip = remote.map(|ip| format!("remoteip={ip}"));
+    let mut args = vec![
         "advfirewall",
         "firewall",
         "add",
         "rule",
-        &format!("name={name}"),
+        &name_arg,
         dir_arg,
         "action=block",
         &prog,
         "enable=yes",
         "profile=any",
-    ])?;
-    store_set(path, dir, true);
+    ];
+    if let Some(r) = &rip {
+        args.push(r);
+    }
+    netsh(&args)?;
+    store_set(path, dir, remote, true);
     let name = std::path::Path::new(path)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(path)
         .to_string();
-    super::events::log(
-        "block",
-        &name,
-        0,
-        path,
-        "",
-        match dir {
-            Direction::In => "inbound blocked",
-            Direction::Out => "outbound blocked",
-        },
-    );
+    let detail = match (dir, remote) {
+        (Direction::In, _) => "inbound blocked".to_string(),
+        (Direction::Out, Some(ip)) => format!("outbound to {ip} blocked"),
+        (Direction::Out, None) => "outbound blocked".to_string(),
+    };
+    super::events::log("block", &name, 0, path, remote.unwrap_or(""), &detail);
     Ok(())
 }
 
-/// Remove the block rule(s) we created for one program/direction.
-pub fn unblock_app(path: &str, dir: Direction) -> CoreResult<()> {
-    let name = rule_name(path, dir);
+/// Add a block rule for one program in the given direction.
+pub fn block_app(path: &str, dir: Direction) -> CoreResult<()> {
+    block(path, dir, None)
+}
+
+/// Block one program from talking to a single remote address.
+pub fn block_endpoint(path: &str, ip: &str) -> CoreResult<()> {
+    block(path, Direction::Out, Some(ip))
+}
+
+fn unblock(path: &str, dir: Direction, remote: Option<&str>) -> CoreResult<()> {
+    let name = rule_name(path, dir, remote);
     netsh(&[
         "advfirewall",
         "firewall",
@@ -155,21 +208,35 @@ pub fn unblock_app(path: &str, dir: Direction) -> CoreResult<()> {
         "rule",
         &format!("name={name}"),
     ])?;
-    store_set(path, dir, false);
+    store_set(path, dir, remote, false);
     let name = std::path::Path::new(path)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(path)
         .to_string();
-    super::events::log("unblock", &name, 0, path, "", "rule removed");
+    super::events::log("unblock", &name, 0, path, remote.unwrap_or(""), "rule removed");
     Ok(())
+}
+
+/// Remove the block rule(s) we created for one program/direction.
+pub fn unblock_app(path: &str, dir: Direction) -> CoreResult<()> {
+    unblock(path, dir, None)
+}
+
+/// Remove a per-endpoint outbound block.
+pub fn unblock_endpoint(path: &str, ip: &str) -> CoreResult<()> {
+    unblock(path, Direction::Out, Some(ip))
 }
 
 /// Remove every rule FreekTweak ever created (used by "reset firewall").
 pub fn clear_all_rules() -> CoreResult<()> {
     for r in load_store() {
-        let _ = unblock_app(&r.path, Direction::Out);
-        let _ = unblock_app(&r.path, Direction::In);
+        if r.block_out {
+            let _ = unblock(&r.path, Direction::Out, r.remote_ip.as_deref());
+        }
+        if r.block_in {
+            let _ = unblock(&r.path, Direction::In, r.remote_ip.as_deref());
+        }
     }
     save_store(&[]);
     Ok(())
@@ -206,5 +273,6 @@ pub fn set_firewall(enabled: bool) -> CoreResult<()> {
         "state",
         state,
     ])?;
+    super::watch::note_internal_change();
     Ok(())
 }

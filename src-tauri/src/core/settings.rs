@@ -18,6 +18,13 @@ pub struct Settings {
     pub start_minimized: bool,
     pub minimize_to_tray: bool,
     pub notifications: bool,
+    /// Periodically check for a newer release and raise an alert.
+    #[serde(default)]
+    pub update_check: bool,
+    /// Send unknown remote IPs to ip-api.com for country flags. Off by
+    /// default — it is a third party seeing every address you talk to.
+    #[serde(default)]
+    pub geoip_online: bool,
     /// Alert toggles keyed by id (GlassWire-style "things to monitor").
     pub alerts: std::collections::BTreeMap<String, bool>,
 }
@@ -26,13 +33,17 @@ impl Default for Settings {
     fn default() -> Self {
         let mut alerts = std::collections::BTreeMap::new();
         for id in ALERT_IDS {
-            alerts.insert(id.to_string(), true);
+            // update_available stays silent until the user opts in —
+            // the manual "Check" button works either way.
+            alerts.insert(id.to_string(), *id != "update_available");
         }
         Settings {
             autostart: false,
             start_minimized: false,
             minimize_to_tray: true,
             notifications: true,
+            update_check: true,
+            geoip_online: false,
             alerts,
         }
     }
@@ -46,6 +57,11 @@ pub const ALERT_IDS: &[&str] = &[
     "dns_change",       // DNS settings changed
     "proxy_change",     // proxy settings changed
     "hosts_change",     // hosts file changed outside FreekTweak
+    "autorun_change",   // startup entries added/removed/modified
+    "task_change",      // scheduled tasks added/removed/modified
+    "registry_change",  // watched security-critical registry values changed
+    "net_device",       // device appeared/left on the LAN
+    "update_available", // newer GitHub release found
 ];
 
 fn settings_path() -> PathBuf {
@@ -59,7 +75,10 @@ pub fn load() -> Settings {
             let mut parsed: Settings = serde_json::from_str(&s).unwrap_or_default();
             // make sure newly added alert ids appear
             for id in ALERT_IDS {
-                parsed.alerts.entry(id.to_string()).or_insert(true);
+                parsed
+                    .alerts
+                    .entry(id.to_string())
+                    .or_insert(*id != "update_available");
             }
             // reflect the real autostart state from the registry
             parsed.autostart = autostart_enabled();

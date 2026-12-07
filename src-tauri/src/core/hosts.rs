@@ -13,15 +13,20 @@ const REDIRECT: &str = "0.0.0.0";
 
 /// Built-in, auditable blocklists compiled into the binary. Grouped so the UI
 /// can offer per-category toggles. These are curated, well-known endpoints.
+/// `aggressive.txt` is kept separate — those hosts are connectivity-critical
+/// (MS account sign-in, NCSI, WNS, licensing, Xbox) and the UI warns before
+/// enabling them.
 const TELEMETRY: &str = include_str!("../../lists/telemetry.txt");
 const ADS: &str = include_str!("../../lists/ads.txt");
 const TRACKERS: &str = include_str!("../../lists/trackers.txt");
+const AGGRESSIVE: &str = include_str!("../../lists/aggressive.txt");
 
 #[derive(Clone, Copy)]
 pub struct Categories {
     pub telemetry: bool,
     pub ads: bool,
     pub trackers: bool,
+    pub aggressive: bool,
 }
 
 fn hosts_path() -> PathBuf {
@@ -37,8 +42,10 @@ fn backup_path() -> PathBuf {
 
 fn parse_list(raw: &str) -> Vec<String> {
     raw.lines()
+        // strip full-line *and* trailing ` # comment` comments
+        .filter_map(|l| l.split('#').next())
         .map(|l| l.trim())
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter(|l| !l.is_empty())
         .map(|l| l.to_string())
         .collect()
 }
@@ -68,6 +75,9 @@ pub fn count(cats: Categories) -> usize {
     }
     if cats.trackers {
         n += parse_list(TRACKERS).len();
+    }
+    if cats.aggressive {
+        n += parse_list(AGGRESSIVE).len();
     }
     n
 }
@@ -120,8 +130,23 @@ pub fn apply(cats: Categories) -> CoreResult<()> {
     if cats.trackers {
         domains.extend(parse_list(TRACKERS));
     }
+    if cats.aggressive {
+        domains.extend(parse_list(AGGRESSIVE));
+    }
     domains.sort();
     domains.dedup();
+
+    // Nothing selected → drop our block entirely instead of writing empty
+    // markers into the hosts file.
+    if domains.is_empty() {
+        let r = write_atomic(&path, &base);
+        if r.is_ok() {
+            flush_dns();
+            super::watch::note_internal_change();
+            super::events::log("hosts", "hosts", 0, "", "", "block removed");
+        }
+        return r;
+    }
 
     let mut new = base;
     if !new.ends_with('\n') {
@@ -141,6 +166,8 @@ pub fn apply(cats: Categories) -> CoreResult<()> {
 
     let r = write_atomic(&path, &new);
     if r.is_ok() {
+        flush_dns();
+        super::watch::note_internal_change();
         super::events::log(
             "hosts",
             "hosts",
@@ -160,9 +187,24 @@ pub fn restore() -> CoreResult<()> {
     let cleaned = strip_existing(&current);
     let r = write_atomic(&path, &cleaned);
     if r.is_ok() {
+        flush_dns();
+        super::watch::note_internal_change();
         super::events::log("hosts", "hosts", 0, "", "", "block removed");
     }
     r
+}
+
+/// Drop the DNS resolver cache so hosts changes apply immediately —
+/// the DNS Client service otherwise keeps serving cached records.
+fn flush_dns() {
+    let mut c = std::process::Command::new("ipconfig");
+    c.arg("/flushdns");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let _ = c.output();
 }
 
 fn write_atomic(path: &std::path::Path, content: &str) -> CoreResult<()> {

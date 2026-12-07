@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "FreekTweak",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "identifier": "app.freektweak.desktop",
   "build": {
     "frontendDist": "../src",
@@ -13,10 +13,10 @@
     "windows": [
       {
         "title": "FreekTweak",
-        "width": 980,
-        "height": 620,
-        "minWidth": 860,
-        "minHeight": 560,
+        "width": 1100,
+        "height": 680,
+        "minWidth": 740,
+        "minHeight": 500,
         "center": true,
         "resizable": true,
         "maximized": false,
