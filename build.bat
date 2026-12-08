@@ -66,9 +66,27 @@ if not exist "src-tauri\tauri.conf.json" (
 )
 where cargo >nul 2>nul
 if errorlevel 1 (
-  echo  [ERROR] Rust/cargo not found. Install from https://rustup.rs
-  set "FAILED=1"
-  exit /b 1
+  echo  Rust/cargo not found. Installing rustup...
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe' -OutFile '%TEMP%\rustup-init.exe'"
+  if errorlevel 1 (
+    echo  [ERROR] Could not download rustup-init.exe
+    set "FAILED=1"
+    exit /b 1
+  )
+  "%TEMP%\rustup-init.exe" -y --default-toolchain stable --profile minimal
+  if errorlevel 1 (
+    echo  [ERROR] rustup installation failed
+    set "FAILED=1"
+    exit /b 1
+  )
+  set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+  where cargo >nul 2>nul
+  if errorlevel 1 (
+    echo  [ERROR] cargo is still unavailable after rustup installation.
+    echo         Close this window, open a new terminal, then run build.bat again.
+    set "FAILED=1"
+    exit /b 1
+  )
 )
 cargo tauri --version >nul 2>nul
 if errorlevel 1 (
@@ -98,7 +116,7 @@ if errorlevel 1 (
   set "FAILED=1"
   exit /b 1
 )
-echo  Android output: winguard-android\dist\
+echo  Android output: freektweak-android\dist\
 exit /b 0
 
 :build_macos
@@ -106,14 +124,14 @@ echo.
 echo  [3] macOS target...
 if /i "%OS%"=="Windows_NT" (
   echo  [SKIP] macOS .app/.dmg cannot be produced on Windows.
-  echo         Copy this repository to a Mac and run: cd winguard-mac ^&^& ./build.sh
+  echo         Copy this repository to a Mac and run: cd freektweak-mac ^&^& ./build.sh
   exit /b 0
 )
-if exist "winguard-mac\build.sh" (
-  bash "winguard-mac\build.sh"
+if exist "freektweak-mac\build.sh" (
+  bash "freektweak-mac\build.sh"
   if errorlevel 1 set "FAILED=1" & exit /b 1
 ) else (
-  echo  [SKIP] winguard-mac\build.sh not found.
+  echo  [SKIP] freektweak-mac\build.sh not found.
 )
 exit /b 0
 

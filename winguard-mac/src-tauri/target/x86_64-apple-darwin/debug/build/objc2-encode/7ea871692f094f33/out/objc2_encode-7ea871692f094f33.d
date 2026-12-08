@@ -1,0 +1,10 @@
+C:\Users\Name\Desktop\winguard-stub\winguard-mac\src-tauri\target\x86_64-apple-darwin\debug\build\objc2-encode/7ea871692f094f33\out\objc2_encode-7ea871692f094f33.d: C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\lib.rs C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\encoding.rs C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\encoding_box.rs C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\helper.rs C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\parse.rs C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\static_str.rs
+
+C:\Users\Name\Desktop\winguard-stub\winguard-mac\src-tauri\target\x86_64-apple-darwin\debug\build\objc2-encode/7ea871692f094f33\out\libobjc2_encode-7ea871692f094f33.rmeta: C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\lib.rs C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\encoding.rs C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\encoding_box.rs C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\helper.rs C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\parse.rs C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\static_str.rs
+
+C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\lib.rs:
+C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\encoding.rs:
+C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\encoding_box.rs:
+C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\helper.rs:
+C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\parse.rs:
+C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\objc2-encode-4.1.0\src\static_str.rs:

@@ -16,9 +16,9 @@ function Replace-First([string]$Path, [string]$Pattern, [string]$Replacement) {
 
 Replace-First (Join-Path $root 'src-tauri/Cargo.toml') '(?m)^version\s*=\s*"[^"]+"' "version = `"$Version`""
 Replace-First (Join-Path $root 'src-tauri/tauri.conf.json') '"version"\s*:\s*"[^"]+"' "`"version`": `"$Version`""
-Replace-First (Join-Path $root 'winguard-mac/src-tauri/Cargo.toml') '(?m)^version\s*=\s*"[^"]+"' "version = `"$Version`""
-Replace-First (Join-Path $root 'winguard-mac/src-tauri/tauri.conf.json') '"version"\s*:\s*"[^"]+"' "`"version`": `"$Version`""
+Replace-First (Join-Path $root 'freektweak-mac/src-tauri/Cargo.toml') '(?m)^version\s*=\s*"[^"]+"' "version = `"$Version`""
+Replace-First (Join-Path $root 'freektweak-mac/src-tauri/tauri.conf.json') '"version"\s*:\s*"[^"]+"' "`"version`": `"$Version`""
 
-$vp = Join-Path $root 'winguard-android/version.properties'
+$vp = Join-Path $root 'freektweak-android/version.properties'
 [IO.File]::WriteAllText($vp, "versionName=$Version`nversionCode=$versionCode`n", [Text.UTF8Encoding]::new($false))
 Write-Host "Version set: $Version (Android versionCode $versionCode)"

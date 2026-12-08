@@ -6,7 +6,7 @@
 
 **Firewall · Privacy · DPI-bypass — Windows, macOS and Android**
 
-Кроссплатформенный набор FreekTweak/WinGuard: полноценный desktop-клиент для Windows,
+Кроссплатформенный набор FreekTweak: полноценный desktop-клиент для Windows,
 порт для macOS и отдельное нативное Android-приложение с локальным VPN-файрволом.
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%C2%B7%20macOS%20%C2%B7%20Android%2010%2B-22d3ee)
@@ -25,8 +25,8 @@ Windows-версия работает без драйвера ядра · Androi
 | Каталог | Платформа | Что внутри |
 |---|---|---|
 | `src/` + `src-tauri/` | Windows 10/11 | Полная desktop-версия: firewall, монитор, privacy-твики, hosts, DPI bypass, журнал, GeoIP, паутина соединений. |
-| `winguard-mac/` | macOS | Отдельный Tauri-порт desktop-версии. Собирается на macOS через `winguard-mac/build.sh`. |
-| `winguard-android/` | Android 10+ | Нативное приложение WinGuard: локальный VPN-файрвол, per-app правила, DNS-фильтры, аудит разрешений и журнал трафика. |
+| `freektweak-mac/` | macOS | Отдельный Tauri-порт desktop-версии. Собирается на macOS через `freektweak-mac/build.sh`. |
+| `freektweak-android/` | Android 10+ | Нативное приложение FreekTweak: локальный VPN-файрвол, per-app правила, DNS-фильтры, аудит разрешений и журнал трафика. |
 
 Ниже описан полный функционал Windows-версии. Android-версия намеренно отличается: вместо Windows/macOS-системных твиков она использует мобильную модель `VpnService` и локальную атрибуцию трафика по приложениям.
 
@@ -79,7 +79,7 @@ Windows-версия работает без драйвера ядра · Androi
 
 ### Android
 
-Установите universal или ABI-specific APK из релиза/каталога `winguard-android/dist/`:
+Установите universal или ABI-specific APK из релиза/каталога `freektweak-android/dist/`:
 
 - `app-universal-release.apk` — один APK для всех поддерживаемых архитектур;
 - `app-arm64-v8a-release.apk` — большинство современных телефонов;
@@ -92,7 +92,7 @@ Windows-версия работает без драйвера ядра · Androi
 macOS-версия собирается только на macOS:
 
 ```sh
-cd winguard-mac
+cd freektweak-mac
 ./build.sh
 ```
 
@@ -137,15 +137,15 @@ major * 10000 + minor * 100 + patch
 
 Ограничения целей:
 
-- Windows build требует Rust/cargo и Tauri CLI; Node не нужен;
+- Windows build использует Rust/cargo и Tauri CLI; если Rust отсутствует, build.bat автоматически скачивает и устанавливает rustup. Node не нужен;
 - Android build требует Android SDK + NDK + JDK (подходит JBR из Android Studio);
-- macOS `.app/.dmg` нельзя собрать на Windows — на Windows цель пропускается с пояснением, а на Mac нужно запустить `winguard-mac/build.sh`.
+- macOS `.app/.dmg` нельзя собрать на Windows — на Windows цель пропускается с пояснением, а на Mac нужно запустить `freektweak-mac/build.sh`.
 
 Результаты:
 
 - Windows: `src-tauri\target\release\bundle\nsis\`;
-- Android: `winguard-android\dist\` — universal APK и отдельные APK для `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`;
-- macOS: output создаётся сборочным скриптом `winguard-mac` на macOS.
+- Android: `freektweak-android\dist\` — universal APK и отдельные APK для `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`;
+- macOS: output создаётся сборочным скриптом `freektweak-mac` на macOS.
 
 ### Структура
 
@@ -156,8 +156,8 @@ src-tauri/              Rust + Tauri core Windows-версии
                         cleaner, autorun, watch, updater, hosts, debugger,
                         events, stats, icons, rdns, geoip, fileinfo, settings…
   lists/                hosts-списки + geoip4.bin
-winguard-mac/           отдельный macOS-порт
-winguard-android/       нативное Android-приложение, Gradle/NDK проект
+freektweak-mac/           отдельный macOS-порт
+freektweak-android/       нативное Android-приложение, Gradle/NDK проект
   app/src/main/jni/     vendored hev-socks5-tunnel + attribution patch
   app/src/main/java/    VpnService, локальный relay, firewall UI
 tools/                  build/version scripts; сюда также могут скачиваться
@@ -201,12 +201,12 @@ Android apps
 - DNS-запросы проходят через mapped-DNS, поэтому фильтр видит домены даже когда приложение затем подключается по IP;
 - приложения со своим DoH/DoT могут обходить доменную фильтрацию, но per-app правила продолжают действовать;
 - blocking применяется к новым соединениям; для немедленного сброса старых потоков перезапустите защиту;
-- локальный формат атрибуции описан в `winguard-android/SOCKS5_ATTRIBUTION.md`.
+- локальный формат атрибуции описан в `freektweak-android/SOCKS5_ATTRIBUTION.md`.
 
-Release APK подписывается локальным ключом `winguard-android/.keystore/local-release.jks`,
+Release APK подписывается локальным ключом `freektweak-android/.keystore/local-release.jks`,
 который генерируется на машине сборки и не должен попадать в репозиторий. Для публикации
-замените его своим production keystore или задайте переменные `WINGUARD_STORE_PASSWORD`,
-`WINGUARD_KEY_PASSWORD`, `WINGUARD_KEY_ALIAS`.
+замените его своим production keystore или задайте переменные `FREEKTWEAK_STORE_PASSWORD`,
+`FREEKTWEAK_KEY_PASSWORD`, `FREEKTWEAK_KEY_ALIAS`.
 
 Проверено сборкой `assembleRelease`, `validateSigningRelease`, `apksigner verify` и smoke-тестом
 на эмуляторе Android API 37 x86_64: VPN interface поднимается, native library загружается,

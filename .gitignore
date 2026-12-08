@@ -1,7 +1,7 @@
 # Rust build artifacts
 src-tauri/target/
-winguard-mac/src-tauri/target/
-winguard-mac/corecheck/target/
+freektweak-mac/src-tauri/target/
+freektweak-mac/corecheck/target/
 
 # Downloaded bypass tools (zapret/ByeDPI binaries), but keep repo build scripts
 tools/*
@@ -9,13 +9,13 @@ tools/*
 !tools/set-version.ps1
 
 # Android build artifacts and local machine state
-winguard-android/.gradle/
-winguard-android/build/
-winguard-android/app/build/
-winguard-android/dist/
-winguard-android/.keystore/
-winguard-android/local.properties
-winguard-android/.cxx/
+freektweak-android/.gradle/
+freektweak-android/build/
+freektweak-android/app/build/
+freektweak-android/dist/
+freektweak-android/.keystore/
+freektweak-android/local.properties
+freektweak-android/.cxx/
 
 # OS / editor noise
 Thumbs.db

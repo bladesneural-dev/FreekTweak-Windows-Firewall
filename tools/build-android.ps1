@@ -1,7 +1,7 @@
 param([string]$Configuration = 'release')
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
-$project = Join-Path $root 'winguard-android'
+$project = Join-Path $root 'freektweak-android'
 Push-Location $project
 try {
     $sdk = $env:ANDROID_HOME
@@ -32,10 +32,10 @@ try {
         $keyFile = Join-Path $keyDir 'local-release.jks'
         if (!(Test-Path $keyFile)) {
             New-Item -ItemType Directory -Force $keyDir | Out-Null
-            $storePass = if ($env:WINGUARD_STORE_PASSWORD) { $env:WINGUARD_STORE_PASSWORD } else { 'winguard-local' }
-            $keyPass = if ($env:WINGUARD_KEY_PASSWORD) { $env:WINGUARD_KEY_PASSWORD } else { $storePass }
-            $keyAlias = if ($env:WINGUARD_KEY_ALIAS) { $env:WINGUARD_KEY_ALIAS } else { 'winguard' }
-            & (Join-Path $javaHome 'bin\keytool.exe') -genkeypair -v -keystore $keyFile -storepass $storePass -keypass $keyPass -alias $keyAlias -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=WinGuard Local Release,O=FreekTweak,C=RU' | Out-Host
+            $storePass = if ($env:FREEKTWEAK_STORE_PASSWORD) { $env:FREEKTWEAK_STORE_PASSWORD } else { 'freektweak-local' }
+            $keyPass = if ($env:FREEKTWEAK_KEY_PASSWORD) { $env:FREEKTWEAK_KEY_PASSWORD } else { $storePass }
+            $keyAlias = if ($env:FREEKTWEAK_KEY_ALIAS) { $env:FREEKTWEAK_KEY_ALIAS } else { 'freektweak' }
+            & (Join-Path $javaHome 'bin\keytool.exe') -genkeypair -v -keystore $keyFile -storepass $storePass -keypass $keyPass -alias $keyAlias -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=FreekTweak Local Release,O=FreekTweak,C=RU' | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'Could not create local release keystore' }
         }
     }

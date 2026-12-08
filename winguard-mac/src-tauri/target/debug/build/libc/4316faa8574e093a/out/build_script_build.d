@@ -1,0 +1,5 @@
+C:\Users\Name\Desktop\winguard-stub\winguard-mac\src-tauri\target\debug\build\libc/4316faa8574e093a\out\build_script_build.d: C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\libc-0.2.191\build.rs
+
+C:\Users\Name\Desktop\winguard-stub\winguard-mac\src-tauri\target\debug\build\libc/4316faa8574e093a\out\build_script_build.exe: C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\libc-0.2.191\build.rs
+
+C:\Users\Name\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\libc-0.2.191\build.rs:
