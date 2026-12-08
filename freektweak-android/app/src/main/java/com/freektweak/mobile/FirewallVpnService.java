@@ -48,6 +48,8 @@ public final class FirewallVpnService extends VpnService
         if (running) return;
         try {
             startForegroundNotification();
+            XrayManager xray = XrayManager.get(this);
+            if (xray.enabled()) xray.start(this::protect);
             relay = new SocksRelayServer(this, this, this);
             int port = relay.start();
 
@@ -141,6 +143,7 @@ public final class FirewallVpnService extends VpnService
     private void shutdown() {
         running = false;
         try { TProxyService.TProxyStopService(); } catch (Throwable ignored) {}
+        try { XrayManager.get(this).stop(); } catch (Throwable ignored) {}
         if (relay != null) relay.stop();
         if (tun != null) {
             try { tun.close(); } catch (Exception ignored) {}

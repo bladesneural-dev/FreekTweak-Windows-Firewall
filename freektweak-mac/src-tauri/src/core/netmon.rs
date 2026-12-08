@@ -30,7 +30,7 @@ pub struct Counters {
 pub fn sockets() -> Vec<Sock> {
     let text = super::admin::output(
         "lsof",
-        &["-n", "-P", "-i", "TCP", "-i", "UDP", "-F", "pcn"],
+        &["-n", "-P", "+c", "0", "-i", "TCP", "-i", "UDP", "-F", "pcn"],
     );
     parse_lsof(&text)
 }

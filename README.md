@@ -187,7 +187,7 @@ Android apps
   → authenticated loopback SOCKS relay внутри приложения
   → getConnectionOwnerUid(protocol, source, originalDestination)
   → per-app firewall + domain blocklists
-  → upstream socket через VpnService.protect()
+  → upstream direct socket или Xray outbound через VpnService.protect()
 ```
 
 Почему minSdk 29: до Android 10 unrooted-приложение не может надёжно сопоставить VPN-поток
@@ -201,7 +201,9 @@ Android apps
 - DNS-запросы проходят через mapped-DNS, поэтому фильтр видит домены даже когда приложение затем подключается по IP;
 - приложения со своим DoH/DoT могут обходить доменную фильтрацию, но per-app правила продолжают действовать;
 - blocking применяется к новым соединениям; для немедленного сброса старых потоков перезапустите защиту;
-- локальный формат атрибуции описан в `freektweak-android/SOCKS5_ATTRIBUTION.md`.
+- optional Xray upstream поддерживает share-links/subscription text/full Xray JSON и позволяет использовать VLESS/Reality, VMess, Trojan, Shadowsocks и другие Xray outbound внутри того же VPN-слота;
+- Xray outbound sockets защищаются через `VpnService.protect()`, поэтому не создают VPN-loop; если Xray не запускается, защита завершается fail-closed;
+- локальный формат атрибуции описан в `freektweak-android/SOCKS5_ATTRIBUTION.md`, а лицензии/источник Xray — в `freektweak-android/XRAY_NOTICES.md`.
 
 Release APK подписывается локальным ключом `freektweak-android/.keystore/local-release.jks`,
 который генерируется на машине сборки и не должен попадать в репозиторий. Для публикации

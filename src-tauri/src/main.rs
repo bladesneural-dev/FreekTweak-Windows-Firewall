@@ -133,9 +133,29 @@ fn conn_detail() -> Vec<core::stats::ProcGroup> {
     core::stats::conn_detail()
 }
 
+/// Fallback OS toast for unpackaged runs. Registered AUMID from the system
+/// PowerShell shortcut lets the toast fire without our own Start Menu entry.
+#[tauri::command]
+fn os_notify(title: String, body: String) -> Result<(), String> {
+    let esc = |s: &str| s.replace('\'', "''").replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let ps = format!(
+        "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime] > $null;\
+         $t=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);\
+         $n=$t.GetElementsByTagName('text');$n.Item(0).AppendChild($t.CreateTextNode('{}')) > $null;\
+         $n.Item(1).AppendChild($t.CreateTextNode('{}')) > $null;\
+         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($t))",
+        esc(&title), esc(&body)
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile","-NonInteractive","-Command",&ps])
+        .output().map_err(|e| e.to_string())?;
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).to_string()) }
+}
+
 /// Rich per-program topology (live + historical endpoints, SNI, rules, metadata).
 #[tauri::command]
 fn proc_web(
+
     pid: Option<u32>,
     name: Option<String>,
     path: Option<String>,
@@ -480,6 +500,7 @@ fn main() {
             app_stats,
             net_events,
             conn_detail,
+            os_notify,
             proc_web,
             proc_icon,
             settings_get,

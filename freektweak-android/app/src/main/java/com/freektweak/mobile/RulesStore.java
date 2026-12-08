@@ -9,6 +9,9 @@ public final class RulesStore {
     public static final String MODE_ALWAYS = "always";
     public static final String MODE_WIFI = "wifi";
     public static final String MODE_MOBILE = "mobile";
+    public static final String ROUTE_AUTO = "auto";
+    public static final String ROUTE_DIRECT = "direct";
+    public static final String ROUTE_XRAY = "xray";
     private final SharedPreferences p;
     private final PackageManager pm;
     private final String ownPackage;
@@ -21,6 +24,11 @@ public final class RulesStore {
 
     public String modeForUid(int uid) { return p.getString("rule_" + uid, MODE_NEVER); }
     public void setModeForUid(int uid, String mode) { p.edit().putString("rule_" + uid, mode).apply(); }
+    public String routeForUid(int uid) { return p.getString("route_" + uid, ROUTE_AUTO); }
+    public void setRouteForUid(int uid, String route) { p.edit().putString("route_" + uid, route).apply(); }
+    public static String routeTitle(String r) {
+        return ROUTE_DIRECT.equals(r) ? "Direct" : ROUTE_XRAY.equals(r) ? "Xray" : "Авто";
+    }
     public boolean lockdown() { return p.getBoolean("lockdown", false); }
     public void setLockdown(boolean v) { p.edit().putBoolean("lockdown", v).apply(); }
     public boolean blockUnknownUid() { return p.getBoolean("block_unknown_uid", true); }

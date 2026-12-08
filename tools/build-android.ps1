@@ -2,6 +2,32 @@ param([string]$Configuration = 'release')
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $project = Join-Path $root 'freektweak-android'
+
+# libXray is downloaded from the official XTLS release instead of being committed.
+# v26.11.9 zip SHA256: 1b1aa12124a7112af983a6cea74c77f27aadc6b650acf3c5a57019619ba9fa48
+$aar = Join-Path $project 'app\libs\libXray.aar'
+if (!(Test-Path $aar)) {
+    $zipUrl = 'https://github.com/XTLS/libXray/releases/download/v26.11.9/libxray-android.zip'
+    $zipHash = '1b1aa12124a7112af983a6cea74c77f27aadc6b650acf3c5a57019619ba9fa48'
+    $cache = Join-Path $project '.cache\libxray'
+    $zip = Join-Path $cache 'libxray-android.zip'
+    New-Item -ItemType Directory -Force $cache, (Split-Path $aar) | Out-Null
+    if (!(Test-Path $zip)) {
+        Write-Host 'Downloading official libXray Android release...'
+        Invoke-WebRequest -UseBasicParsing -Uri $zipUrl -OutFile $zip
+    }
+    if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $zipHash) {
+        throw 'libXray download hash mismatch; refusing to use it'
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $entry = $archive.GetEntry('libxray-android/libXray.aar')
+        if (!$entry) { throw 'libXray.aar not found in release archive' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $aar, $true)
+    } finally { $archive.Dispose() }
+}
+
 Push-Location $project
 try {
     $sdk = $env:ANDROID_HOME

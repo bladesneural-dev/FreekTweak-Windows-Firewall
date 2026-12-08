@@ -128,6 +128,22 @@ fn conn_detail() -> Vec<core::stats::ProcGroup> {
     core::stats::conn_detail()
 }
 
+/// System notification fallback — works even from an unpackaged binary,
+/// unlike UNUserNotificationCenter which needs a signed .app bundle.
+#[tauri::command]
+fn os_notify(title: String, body: String) -> Result<(), String> {
+    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    let script = format!(
+        "display notification \"{}\" with title \"{}\"",
+        esc(&body), esc(&title)
+    );
+    let out = std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).to_string()) }
+}
+
 #[tauri::command]
 fn proc_web(pid: Option<u32>, name: Option<String>, path: Option<String>) -> core::stats::WebDetail {
     core::stats::proc_web(pid, name, path)
@@ -310,6 +326,7 @@ fn main() {
             app_stats,
             net_events,
             conn_detail,
+            os_notify,
             proc_web,
             proc_icon,
             settings_get,

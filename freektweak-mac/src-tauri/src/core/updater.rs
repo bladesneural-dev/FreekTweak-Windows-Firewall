@@ -7,7 +7,7 @@
 use serde::Serialize;
 
 /// GitHub repository in `owner/repo` form — the ONLY place it is defined.
-pub const UPDATE_REPO: &str = "bladesneural-dev/FreekTweak-Windows-Firewall";
+pub const UPDATE_REPO: &str = "bladesneural-dev/FreekTweak";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UpdateInfo {
@@ -102,16 +102,20 @@ pub fn check() -> Result<UpdateInfo, String> {
             }
         })
     };
-    let asset = pick(".dmg")
-        .or_else(|| pick(".zip"))
-        .or_else(|| pick(".tar.gz"))
-        .or_else(|| {
-            assets
-                .first()
-                .and_then(|a| a.get("browser_download_url"))
-                .and_then(|x| x.as_str())
-                .map(|s| s.to_string())
+    // macOS assets only — never grab a Windows installer by accident.
+    let mac_pick = |exts: &[&str]| -> Option<String> {
+        assets.iter().find_map(|a| {
+            let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("");
+            let low = name.to_lowercase();
+            let mac_named = low.contains("mac") || low.contains("darwin") || low.ends_with(".dmg") || low.ends_with(".pkg");
+            if mac_named && exts.iter().any(|e| low.ends_with(e)) {
+                a.get("browser_download_url").and_then(|x| x.as_str()).map(|s| s.to_string())
+            } else { None }
         })
+    };
+    let asset = mac_pick(&[".dmg"])
+        .or_else(|| mac_pick(&[".pkg"]))
+        .or_else(|| mac_pick(&[".zip", ".tar.gz"]))
         .unwrap_or_default();
     Ok(UpdateInfo {
         newer: is_newer(&tag, &current),

@@ -9,12 +9,16 @@ VPN-сервера.
 - Android 10+ UID attribution через `ConnectivityManager.getConnectionOwnerUid`;
 - локальный DNS mapped-DNS фильтр рекламы, трекеров и мобильной телеметрии;
 - TCP и UDP forwarding через пользовательский `VpnService` + native lwIP tun2socks;
+- optional Xray upstream: VLESS/Reality, VMess, Trojan, Shadowsocks, SOCKS и полные Xray JSON configs в одном VPN-слоте;
 - живой журнал соединений, счётчики трафика, аудит разрешений приложений;
 - lockdown-режим и опциональная блокировка неопознанных UID;
 - ABI: `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`.
 
-Трафик не отправляется на сторонний VPN-сервер: SOCKS relay работает на `127.0.0.1`
-внутри приложения, а исходящие sockets проходят через `VpnService.protect()`.
+По умолчанию трафик не отправляется на сторонний VPN-сервер: SOCKS relay работает на
+`127.0.0.1` внутри приложения, а исходящие sockets проходят через `VpnService.protect()`.
+Если включён Xray upstream, разрешённый трафик уже осознанно направляется пользователем
+в выбранный Xray/VLESS/другой outbound; при ошибке запуска Xray используется fail-closed
+режим, а не скрытый fallback в direct.
 
 ## Требования
 
@@ -40,6 +44,10 @@ build.bat
 Результат: `freektweak-android/dist/`. Release использует локально сгенерированный
 `.keystore/local-release.jks`. Для публикации замените его собственным keystore и не
 коммитьте секреты.
+
+При первой сборке `tools/build-android.ps1` скачивает официальный `libXray.aar` из
+XTLS/libXray release `v26.11.9` и проверяет SHA256 архива. Бинарный AAR не коммитится;
+licenses/source links находятся в `XRAY_NOTICES.md`.
 
 ## Примечания/ограничения
 

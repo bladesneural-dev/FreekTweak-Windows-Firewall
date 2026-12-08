@@ -1029,6 +1029,7 @@ views.settings = async (root) => {
       ${toggle("start_minimized", t("settings.startMin"), t("settings.startMinDesc"), s.start_minimized)}
       ${toggle("minimize_to_tray", t("settings.toTray"), t("settings.toTrayDesc"), s.minimize_to_tray)}
       ${toggle("notifications", t("settings.notify"), t("settings.notifyDesc"), s.notifications)}
+      <button class="btn mini" style="margin:6px 0 2px" onclick="window.osNotify('FreekTweak', 'Тестовое уведомление')">Тест уведомления</button>
       ${toggle("geoip_online", t("set.geoip"), t("set.geoipDesc"), s.geoip_online)}
       <div class="section-title">${t("settings.alerts")}</div>
       ${alertRows}
@@ -2082,9 +2083,11 @@ async function osNotify(title, body) {
   try {
     let granted = await notif.isPermissionGranted();
     if (!granted) granted = (await notif.requestPermission()) === "granted";
-    if (granted) notif.sendNotification({ title, body });
+    if (granted) { notif.sendNotification({ title, body }); return; }
   } catch {}
+  try { await invoke("os_notify", { title, body }); } catch {}
 }
+window.osNotify = osNotify;
 async function startNotifier() {
   const refreshSettings = async () => {
     try { notifSettings = await invoke("settings_get"); } catch {}

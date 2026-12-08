@@ -16,6 +16,7 @@ freektweak-android/dist/
 freektweak-android/.keystore/
 freektweak-android/local.properties
 freektweak-android/.cxx/
+freektweak-android/.cache/
 
 # OS / editor noise
 Thumbs.db
@@ -24,3 +25,6 @@ Desktop.ini
 *.log
 *.iml
 .idea/
+
+# Downloaded official libXray artifact (restored by tools/build-android.ps1)
+freektweak-android/app/libs/libXray.aar

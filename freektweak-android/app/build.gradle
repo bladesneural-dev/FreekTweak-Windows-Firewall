@@ -75,3 +75,7 @@ android {
         }
     }
 }
+
+dependencies {
+    implementation files('libs/libXray.aar')
+}

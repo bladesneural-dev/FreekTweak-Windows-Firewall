@@ -132,11 +132,11 @@ public final class SocksRelayServer {
             if (cmd == 1) {
                 TrafficLog.get().connectionOpen();
                 opened = true;
-                relayTcp(client, in, out, target, app, targetText);
+                relayTcp(client, in, out, target, app, targetText, useXray(uid));
             } else if (cmd == 5) {
                 TrafficLog.get().connectionOpen();
                 opened = true;
-                relayUdp(client, in, out, app);
+                relayUdp(client, in, out, app, useXray(uid));
             } else {
                 writeResponse(out, 7);
             }
@@ -211,6 +211,15 @@ public final class SocksRelayServer {
         }
     }
 
+    /** Per-app route: direct, xray (fail-closed if Xray is down) or auto (global Xray switch). */
+    private boolean useXray(int uid) throws IOException {
+        String route = rules.routeForUid(uid);
+        boolean active = XrayManager.get(context).active();
+        if (RulesStore.ROUTE_DIRECT.equals(route)) return false;
+        if (RulesStore.ROUTE_XRAY.equals(route) && !active) throw new IOException("Xray не активен для приложения");
+        return active;
+    }
+
     private boolean allowed(int uid, Endpoint target) {
         if (uid == Process.INVALID_UID && rules.blockUnknownUid()) return false;
         if (rules.isBlocked(uid, networkState.wifi(), networkState.mobile())) return false;
@@ -225,13 +234,10 @@ public final class SocksRelayServer {
     }
 
     private void relayTcp(Socket client, InputStream clientIn, OutputStream clientOut,
-                          Endpoint target, String app, String targetText) throws Exception {
-        Socket upstream = new Socket();
-        protector.protect(upstream);
-        upstream.setTcpNoDelay(true);
-        upstream.connect(target.socketAddress(), 10000);
+                          Endpoint target, String app, String targetText, boolean xray) throws Exception {
+        Socket upstream = xray ? connectXrayTcp(target) : connectDirectTcp(target);
         writeResponse(clientOut, 0);
-        TrafficLog.get().log(app, "TCP", targetText, "OK", "");
+        TrafficLog.get().log(app, "TCP", targetText, xray ? "XRAY" : "OK", xray ? "через Xray" : "");
 
         InputStream upstreamIn = upstream.getInputStream();
         OutputStream upstreamOut = upstream.getOutputStream();
@@ -243,6 +249,52 @@ public final class SocksRelayServer {
             downloadThread.join(1500);
         } catch (InterruptedException ignored) {
         }
+    }
+
+    private Socket connectDirectTcp(Endpoint target) throws Exception {
+        Socket upstream = new Socket();
+        protector.protect(upstream);
+        upstream.setTcpNoDelay(true);
+        upstream.connect(target.socketAddress(), 10000);
+        return upstream;
+    }
+
+    /** Connects to the Xray loopback SOCKS inbound and asks it for the original target. */
+    private Socket connectXrayTcp(Endpoint target) throws Exception {
+        int port = XrayManager.get(context).socksPort();
+        if (port <= 0) throw new IOException("Xray SOCKS port unavailable");
+        Socket upstream = new Socket();
+        protector.protect(upstream);
+        upstream.setTcpNoDelay(true);
+        upstream.connect(new InetSocketAddress("127.0.0.1", port), 5000);
+
+        InputStream in = upstream.getInputStream();
+        OutputStream out = upstream.getOutputStream();
+        out.write(new byte[]{5, 1, 0});
+        out.flush();
+        byte[] method = readN(in, 2);
+        if (method[0] != 5 || method[1] != 0) throw new IOException("Xray SOCKS auth failed");
+
+        out.write(new byte[]{5, 1, 0});
+        out.write(target.encoded);
+        out.flush();
+        byte[] head = readN(in, 4);
+        if (head[0] != 5 || (head[1] & 0xff) != 0) {
+            throw new IOException("Xray connect failed, rep=" + (head[1] & 0xff));
+        }
+        consumeSocksBindAddress(in, head[3] & 0xff);
+        return upstream;
+    }
+
+    private static void consumeSocksBindAddress(InputStream in, int atype) throws IOException {
+        if (atype == 1) readN(in, 4);
+        else if (atype == 4) readN(in, 16);
+        else if (atype == 3) {
+            int length = in.read();
+            if (length <= 0) throw new IOException("bad Xray bind address");
+            readN(in, length);
+        } else throw new IOException("bad Xray bind type " + atype);
+        readN(in, 2);
     }
 
     private void pipe(InputStream in, OutputStream out, boolean download, Socket a, Socket b) {
@@ -266,6 +318,110 @@ public final class SocksRelayServer {
             } catch (IOException ignored) {
             }
         }
+    }
+
+    /** Standard SOCKS5 UDP association backed by the Xray loopback inbound. */
+    private final class XrayUdpAssociation {
+        final Socket control;
+        final DatagramSocket udp;
+        final InetSocketAddress bind;
+        final Thread reader;
+        volatile boolean closed;
+
+        XrayUdpAssociation(OutputStream controlOut) throws Exception {
+            int port = XrayManager.get(context).socksPort();
+            if (port <= 0) throw new IOException("Xray SOCKS port unavailable");
+            control = new Socket();
+            protector.protect(control);
+            control.setTcpNoDelay(true);
+            control.connect(new InetSocketAddress("127.0.0.1", port), 5000);
+
+            InputStream in = control.getInputStream();
+            OutputStream out = control.getOutputStream();
+            out.write(new byte[]{5, 1, 0});
+            out.flush();
+            byte[] method = readN(in, 2);
+            if (method[0] != 5 || method[1] != 0) throw new IOException("Xray SOCKS auth failed");
+
+            out.write(new byte[]{5, 3, 0, 1, 0, 0, 0, 0, 0, 0});
+            out.flush();
+            byte[] head = readN(in, 4);
+            if (head[0] != 5 || (head[1] & 0xff) != 0) {
+                throw new IOException("Xray UDP associate failed, rep=" + (head[1] & 0xff));
+            }
+            bind = readSocksBindAddress(in, head[3] & 0xff);
+
+            udp = new DatagramSocket();
+            protector.protect(udp);
+            udp.connect(bind);
+            reader = new Thread(() -> udpReader(controlOut), "xray-udp-rx");
+            reader.start();
+        }
+
+        void send(Endpoint endpoint, byte[] payload) throws IOException {
+            byte[] packet = new byte[3 + endpoint.encoded.length + payload.length];
+            packet[2] = 0; // FRAG must be zero; no fragmentation support
+            System.arraycopy(endpoint.encoded, 0, packet, 3, endpoint.encoded.length);
+            System.arraycopy(payload, 0, packet, 3 + endpoint.encoded.length, payload.length);
+            udp.send(new DatagramPacket(packet, packet.length, bind));
+        }
+
+        private void udpReader(OutputStream controlOut) {
+            byte[] buffer = new byte[65535];
+            while (!closed) {
+                try {
+                    DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                    udp.receive(packet);
+                    int length = packet.getLength();
+                    if (length < 8 || buffer[0] != 0 || buffer[1] != 0 || buffer[2] != 0) continue;
+                    int encodedLength = socksEncodedLength(buffer, 3, length);
+                    byte[] encoded = new byte[encodedLength];
+                    System.arraycopy(buffer, 3, encoded, 0, encodedLength);
+                    Endpoint endpoint = parseAddress(encoded);
+                    int payloadLength = length - 3 - encodedLength;
+                    byte[] payload = new byte[payloadLength];
+                    System.arraycopy(buffer, 3 + encodedLength, payload, 0, payloadLength);
+                    writeUdpFrame(controlOut, endpoint, payload);
+                    TrafficLog.get().addDown(payload.length);
+                } catch (IOException e) {
+                    close();
+                }
+            }
+        }
+
+        void close() {
+            closed = true;
+            try { udp.close(); } catch (Exception ignored) {}
+            try { control.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static InetSocketAddress readSocksBindAddress(InputStream in, int atype) throws IOException {
+        InetAddress address;
+        if (atype == 1) address = InetAddress.getByAddress(readN(in, 4));
+        else if (atype == 4) address = InetAddress.getByAddress(readN(in, 16));
+        else if (atype == 3) {
+            int length = in.read();
+            if (length <= 0) throw new IOException("bad Xray bind address");
+            address = InetAddress.getByName(new String(readN(in, length), "UTF-8"));
+        } else throw new IOException("bad Xray bind type " + atype);
+        int port = ((in.read() & 0xff) << 8) | (in.read() & 0xff);
+        if (address.isAnyLocalAddress()) address = InetAddress.getByName("127.0.0.1");
+        return new InetSocketAddress(address, port);
+    }
+
+    private static int socksEncodedLength(byte[] data, int offset, int available) throws IOException {
+        if (available <= offset) throw new IOException("short socks udp packet");
+        int atype = data[offset] & 0xff;
+        int length;
+        if (atype == 1) length = 7;
+        else if (atype == 4) length = 19;
+        else if (atype == 3) {
+            if (available <= offset + 1) throw new IOException("short socks domain");
+            length = 4 + (data[offset + 1] & 0xff);
+        } else throw new IOException("bad socks udp atype " + atype);
+        if (available < offset + length) throw new IOException("truncated socks udp address");
+        return length;
     }
 
     private final class UdpEnd {
@@ -313,11 +469,13 @@ public final class SocksRelayServer {
     }
 
     private void relayUdp(Socket client, InputStream in, OutputStream out,
-                          String app) throws Exception {
+                          String app, boolean useXray) throws Exception {
         writeResponse(out, 0);
         HashMap<String, UdpEnd> endpoints = new HashMap<>();
+        XrayUdpAssociation xrayUdp = null;
         boolean logged = false;
         try {
+            if (useXray) xrayUdp = new XrayUdpAssociation(out);
             while (true) {
                 byte[] header = readN(in, 3);
                 int dataLength = ((header[0] & 0xff) << 8) | (header[1] & 0xff);
@@ -328,7 +486,7 @@ public final class SocksRelayServer {
                 Endpoint endpoint = parseAddress(encoded);
                 byte[] payload = readN(in, dataLength);
                 if (!logged) {
-                    TrafficLog.get().log(app, "UDP", endpoint.toString(), "OK", "");
+                    TrafficLog.get().log(app, "UDP", endpoint.toString(), useXray ? "XRAY" : "OK", useXray ? "через Xray" : "");
                     logged = true;
                 }
 
@@ -338,16 +496,21 @@ public final class SocksRelayServer {
                     continue;
                 }
 
-                String key = endpoint.atype + ":" + endpoint.host + ":" + endpoint.port;
-                UdpEnd udpEnd = endpoints.get(key);
-                if (udpEnd == null || udpEnd.closed) {
-                    udpEnd = new UdpEnd(endpoint, out);
-                    endpoints.put(key, udpEnd);
+                if (useXray) {
+                    xrayUdp.send(endpoint, payload);
+                } else {
+                    String key = endpoint.atype + ":" + endpoint.host + ":" + endpoint.port;
+                    UdpEnd udpEnd = endpoints.get(key);
+                    if (udpEnd == null || udpEnd.closed) {
+                        udpEnd = new UdpEnd(endpoint, out);
+                        endpoints.put(key, udpEnd);
+                    }
+                    udpEnd.send(payload);
                 }
-                udpEnd.send(payload);
                 TrafficLog.get().addUp(payload.length);
             }
         } finally {
+            if (xrayUdp != null) xrayUdp.close();
             for (Map.Entry<String, UdpEnd> entry : endpoints.entrySet()) entry.getValue().close();
         }
     }
