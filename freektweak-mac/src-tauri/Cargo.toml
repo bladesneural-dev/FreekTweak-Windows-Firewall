@@ -1,6 +1,6 @@
 [package]
 name = "freektweak-mac"
-version = "1.0.1"
+version = "1.0.2"
 description = "FreekTweak — network monitor and privacy tweaker for macOS"
 authors = ["FreekTweak"]
 edition = "2021"

@@ -82,33 +82,52 @@ fn launchagent_path() -> PathBuf {
         .join("app.freektweak.desktop.plist")
 }
 
+fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn expected_launchagent_plist() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(format!(
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+            "<plist version=\"1.0\"><dict>\n",
+            "<key>Label</key><string>app.freektweak.desktop</string>\n",
+            "<key>ProgramArguments</key><array><string>{}</string></array>\n",
+            "<key>RunAtLoad</key><true/>\n",
+            "</dict></plist>\n"
+        ),
+        escape_xml(&exe.to_string_lossy())
+    ))
+}
+
 /// Write/remove the per-user LaunchAgent that starts FreekTweak at login.
 pub fn set_autostart(on: bool) -> Result<(), String> {
     let p = launchagent_path();
     if on {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        let plist = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-             <plist version=\"1.0\"><dict>\n\
-             <key>Label</key><string>app.freektweak.desktop</string>\n\
-             <key>ProgramArguments</key><array><string>{}</string></array>\n\
-             <key>RunAtLoad</key><true/>\n\
-             </dict></plist>\n",
-            exe.to_string_lossy()
-        );
-        std::fs::write(&p, plist).map_err(|e| e.to_string())?;
-    } else {
-        let _ = std::fs::remove_file(&p);
+        std::fs::write(&p, expected_launchagent_plist()?).map_err(|e| e.to_string())?;
+    } else if let Err(e) = std::fs::remove_file(&p) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e.to_string());
+        }
     }
     Ok(())
 }
 
 pub fn autostart_enabled() -> bool {
-    launchagent_path().exists()
+    let expected = match expected_launchagent_plist() {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    std::fs::read_to_string(launchagent_path())
+        .map(|actual| actual == expected)
+        .unwrap_or(false)
 }
 
 pub fn load() -> Settings {
@@ -136,8 +155,11 @@ pub fn load() -> Settings {
 pub fn save(s: &Settings) -> Result<(), String> {
     let p = settings_path();
     if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&p, serde_json::to_string_pretty(s).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())
+    std::fs::write(
+        &p,
+        serde_json::to_string_pretty(s).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
 }

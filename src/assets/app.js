@@ -1026,10 +1026,24 @@ views.settings = async (root) => {
       <div class="fw-title" style="margin-bottom:14px"><span class="title-ico">${ico("settings")}</span><span>${t("settings.title")}</span></div>
       <div class="section-title">${t("settings.general")}</div>
       ${toggle("autostart", t("settings.autostart"), t("settings.autostartDesc"), s.autostart)}
+      <div class="hint" style="margin-bottom:8px">${t("settings.autostartUac")}</div>
       ${toggle("start_minimized", t("settings.startMin"), t("settings.startMinDesc"), s.start_minimized)}
       ${toggle("minimize_to_tray", t("settings.toTray"), t("settings.toTrayDesc"), s.minimize_to_tray)}
       ${toggle("notifications", t("settings.notify"), t("settings.notifyDesc"), s.notifications)}
-      <button class="btn mini" style="margin:6px 0 2px" onclick="window.osNotify('FreekTweak', 'Тестовое уведомление')">Тест уведомления</button>
+      <div class="toolbar" style="margin:6px 0 2px; align-items:center">
+        <button class="btn mini" id="notifyTest">${t("settings.notifyTest")}</button>
+        <span class="hint" id="notifyTestStatus"></span>
+      </div>
+      <div class="muted-apps">
+        <div class="muted-head">
+          <div>
+            <div class="row-title">${t("settings.mutedTitle")}</div>
+            <div class="hint">${t("settings.mutedDesc")}</div>
+          </div>
+          <button class="btn mini" id="muteAdd">${t("settings.mutedAdd")}</button>
+        </div>
+        <div id="mutedAppsList"></div>
+      </div>
       ${toggle("geoip_online", t("set.geoip"), t("set.geoipDesc"), s.geoip_online)}
       <div class="section-title">${t("settings.alerts")}</div>
       ${alertRows}
@@ -1068,6 +1082,37 @@ views.settings = async (root) => {
     if (el)
       el.textContent = `FreekTweak v${ver} · ${t("settings.build")} ${ts ? new Date(ts * 1000).toLocaleString() : "—"}`;
   }).catch(() => {});
+
+  const notifyTest = root.querySelector("#notifyTest");
+  const notifyTestStatus = root.querySelector("#notifyTestStatus");
+  notifyTest.onclick = async () => {
+    notifyTest.disabled = true;
+    notifyTestStatus.textContent = "";
+    try {
+      await osNotify("FreekTweak", t("settings.notifyTestBody"));
+      notifyTestStatus.textContent = t("settings.notifyTestOk");
+    } catch (err) {
+      notifyTestStatus.textContent = `${t("settings.notifyTestFail")}: ${err}`;
+    }
+    notifyTest.disabled = false;
+  };
+
+  renderMutedAppsList();
+  const mutedAppsList = root.querySelector("#mutedAppsList");
+  mutedAppsList.onclick = (e) => {
+    const btn = e.target.closest("[data-unmute]");
+    if (!btn || !mutedAppsList.contains(btn)) return;
+    removeMutedApp(+btn.dataset.unmute);
+    renderMutedAppsList();
+  };
+  root.querySelector("#muteAdd").onclick = async () => {
+    if (!dialog) return;
+    const file = await dialog.open({
+      multiple: false,
+      filters: [{ name: "Executable", extensions: ["exe"] }],
+    });
+    if (file && addMutedApp(file)) renderMutedAppsList();
+  };
 
   const updStatus = root.querySelector("#updStatus");
   const updInstall = root.querySelector("#updInstall");
@@ -1359,14 +1404,14 @@ views.events = async (root) => {
         const canWeb = (kindOf(e.kind) === "conn" || kindOf(e.kind) === "block") && (e.path || e.process);
         return `<tr ${canWeb ? `class="ev-click" data-ev="${idx}" title="${t("ev.webHint")}"` : ""}>
           <td class="mono ev-ts">${fmtTs(e.ts)}</td>
-          <td><span class="pill k-${kindOf(e.kind)}">${esc(kindLabel(e.kind))}</span></td>
+          <td class="ev-kind"><span class="pill k-${kindOf(e.kind)}">${esc(kindLabel(e.kind))}</span></td>
           <td class="ev-proc"><div class="ev-pwrap">${iconTag(e.path, e.process)}<div>
-            <div class="ev-pname" title="${esc(e.path)}">${esc(e.process || "—")}</div>
+            <div class="ev-pname" title="${esc(e.process || "—")}${e.path ? `\n${esc(e.path)}` : ""}">${esc(e.process || "—")}</div>
             ${e.pid ? `<div class="ev-ppid mono">PID ${e.pid}</div>` : ""}
           </div></div></td>
-          <td class="mono"><span class="ep-cell">${flagBadge(e.remote)}<span>${esc(e.remote || "—")}</span></span>${e.host ? `<div class="host" title="${esc(e.host)}">${esc(e.host)}</div>` : ""}</td>
-          <td class="hint">${esc(e.detail || "")}</td>
-          <td style="width:38px">${canWeb ? `<button class="icon-btn xs" data-evweb="${idx}" title="${t("mon.web")}">${ico("web")}</button>` : ""}</td>
+          <td class="mono ev-endpoint"><span class="ep-cell" title="${esc(e.remote)}">${flagBadge(e.remote)}<span>${esc(e.remote || "—")}</span></span>${e.host ? `<div class="host" title="${esc(e.host)}">${esc(e.host)}</div>` : ""}</td>
+          <td class="hint ev-detail" title="${esc(e.detail || "")}">${esc(e.detail || "")}</td>
+          <td class="ev-action">${canWeb ? `<button class="icon-btn xs" data-evweb="${idx}" title="${t("mon.web")}">${ico("web")}</button>` : ""}</td>
         </tr>`;
       })
       .join("")}</tbody></table></div>`;
@@ -2076,18 +2121,78 @@ async function render(view) {
 }
 
 // ---------- new-connection notifications ----------
-const notif = TAURI.notification;
-let notifSettings = null;
-async function osNotify(title, body) {
-  if (!notif) return;
+const MUTED_APPS_KEY = "ft_muted_apps_v1";
+function normalizeAppPath(path) {
+  return String(path || "").replace(/\//g, "\\").toLowerCase();
+}
+function loadMutedApps() {
   try {
-    let granted = await notif.isPermissionGranted();
-    if (!granted) granted = (await notif.requestPermission()) === "granted";
-    if (granted) { notif.sendNotification({ title, body }); return; }
-  } catch {}
-  try { await invoke("os_notify", { title, body }); } catch {}
+    const parsed = JSON.parse(localStorage.getItem(MUTED_APPS_KEY) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of parsed) {
+      if (typeof item !== "string" || !item.trim()) continue;
+      const key = normalizeAppPath(item);
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(item);
+      }
+    }
+    return out;
+  } catch {
+    localStorage.removeItem(MUTED_APPS_KEY);
+    return [];
+  }
+}
+const mutedApps = loadMutedApps();
+function saveMutedApps() {
+  localStorage.setItem(MUTED_APPS_KEY, JSON.stringify(mutedApps));
+}
+function isMuted(path) {
+  if (!path) return false;
+  const key = normalizeAppPath(path);
+  return mutedApps.some((p) => normalizeAppPath(p) === key);
+}
+function addMutedApp(path) {
+  if (typeof path !== "string" || !path.trim()) return false;
+  const key = normalizeAppPath(path);
+  if (mutedApps.some((p) => normalizeAppPath(p) === key)) return false;
+  mutedApps.push(path);
+  saveMutedApps();
+  return true;
+}
+function removeMutedApp(index) {
+  if (index < 0 || index >= mutedApps.length) return;
+  mutedApps.splice(index, 1);
+  saveMutedApps();
+}
+function renderMutedAppsList() {
+  const list = document.getElementById("mutedAppsList");
+  if (!list) return;
+  if (!mutedApps.length) {
+    list.innerHTML = `<div class="hint muted-empty">${t("settings.mutedEmpty")}</div>`;
+    return;
+  }
+  list.innerHTML = mutedApps.map((_, i) => `
+    <div class="muted-app-row">
+      <span class="muted-app-path"></span>
+      <button class="btn mini" data-unmute="${i}">${t("settings.unmuteApp")}</button>
+    </div>`).join("");
+  list.querySelectorAll(".muted-app-path").forEach((el, i) => {
+    el.textContent = mutedApps[i];
+  });
+}
+
+let notifSettings = null;
+async function osNotify(title, body, path = null) {
+  return invoke("os_notify", { title, body, path, theme: currentTheme(), muteLabel: t("settings.muteApp") });
 }
 window.osNotify = osNotify;
+function logNotifyFailure(err) {
+  console.error("os_notify failed", err);
+}
+
 async function startNotifier() {
   const refreshSettings = async () => {
     try { notifSettings = await invoke("settings_get"); } catch {}
@@ -2101,7 +2206,7 @@ async function startNotifier() {
     try { events = await invoke("net_events"); } catch { return; }
     if (!events.length || !notifSettings || !notifSettings.notifications) return;
     const shown = events.filter(
-      (e) => notifSettings.alerts && notifSettings.alerts[e.kind]
+      (e) => notifSettings.alerts && notifSettings.alerts[e.kind] && !isMuted(e.path)
     );
     if (!shown.length) return;
     const describe = (e) => {
@@ -2115,14 +2220,16 @@ async function startNotifier() {
       for (const e of shown) {
         const { title, body } = describe(e);
         toast(`${title}: ${body}`, "ok", () => openEventWeb(e));
-        osNotify(title, body);
+        osNotify(title, body, e.path || null).catch(logNotifyFailure);
       }
     } else {
-      const items = shown.slice(0, 4).map((e) => describe(e));
-      const rest = shown.length - items.length;
-      const body = items.map((i) => `${i.title}: ${i.body}`).join("\n") + (rest ? `\n… +${rest}` : "");
+      const first = describe(shown[0]);
+      const rest = shown.length - 1;
+      const body = first.body + (rest ? `\n… +${rest}` : "");
+      const firstPathKey = normalizeAppPath(shown[0].path);
+      const sharedPath = shown[0].path && shown.every((e) => normalizeAppPath(e.path) === firstPathKey) ? shown[0].path : null;
       toast(`${t("notify.batch")}: ${shown.length}`, "ok", () => render("events"));
-      osNotify(t("notify.batch"), body);
+      osNotify(t("notify.batch"), body, sharedPath).catch(logNotifyFailure);
     }
   }, 4000);
 }
@@ -2144,6 +2251,12 @@ async function boot() {
   });
 
   await loadLang(LANG);
+
+  if (TAURI.event && TAURI.event.listen) {
+    TAURI.event.listen("notification-muted", (event) => {
+      if (addMutedApp(event.payload)) renderMutedAppsList();
+    }).catch(() => {});
+  }
 
   document.querySelectorAll(".tab").forEach((n) => {
     n.onclick = () => render(n.dataset.view);

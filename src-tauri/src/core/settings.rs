@@ -111,12 +111,31 @@ fn exe_path() -> String {
         .unwrap_or_default()
 }
 
+fn autostart_command() -> Result<String, String> {
+    let exe = exe_path();
+    if exe.is_empty() {
+        return Err("executable path is empty".to_string());
+    }
+    let cmd = format!(
+        r#"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "Start-Process -Verb RunAs -FilePath '{}' -ArgumentList '--minimized'""#,
+        exe.replace('\'', "''")
+    );
+    if cmd.encode_utf16().count() > 260 {
+        return Err("Autostart command exceeds 260 characters; move FreekTweak to a shorter path".into());
+    }
+    Ok(cmd)
+}
+
 pub fn autostart_enabled() -> bool {
+    let expected = match autostart_command() {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     hkcu.open_subkey(RUN_KEY)
         .ok()
         .and_then(|k| k.get_value::<String, _>(RUN_NAME).ok())
-        .map(|v| !v.is_empty())
+        .map(|v| v == expected)
         .unwrap_or(false)
 }
 
@@ -126,10 +145,12 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
         .create_subkey(RUN_KEY)
         .map_err(|e| e.to_string())?;
     if enabled {
-        let cmd = format!("\"{}\" --minimized", exe_path());
+        let cmd = autostart_command()?;
         key.set_value(RUN_NAME, &cmd).map_err(|e| e.to_string())?;
-    } else {
-        let _ = key.delete_value(RUN_NAME);
+    } else if let Err(e) = key.delete_value(RUN_NAME) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e.to_string());
+        }
     }
     Ok(())
 }

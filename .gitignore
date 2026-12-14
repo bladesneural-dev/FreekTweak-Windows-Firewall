@@ -28,3 +28,37 @@ Desktop.ini
 
 # Downloaded official libXray artifact (restored by tools/build-android.ps1)
 freektweak-android/app/libs/libXray.aar
+
+# Generated Tauri schemas and local build state
+/src-tauri/gen/schemas/
+/freektweak-mac/src-tauri/gen/schemas/
+/freektweak-iced/target/
+**/.cxx/
+**/.externalNativeBuild/
+*.pdb
+*.tmp
+*.bak
+*.orig
+
+# Local configuration and signing material
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pfx
+*.p12
+key.properties
+
+# Local credentials, editor state and publication output
+!.env.sample
+*.key
+keystore.properties
+.vscode/
+.vs/
+*.user
+*.suo
+*.dmp
+*.code-workspace
+.history/
+/FreekTweak-source*.zip
