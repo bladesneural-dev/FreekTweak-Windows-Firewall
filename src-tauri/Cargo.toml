@@ -1,6 +1,6 @@
 [package]
 name = "freektweak"
-version = "1.1.1"
+version = "1.0.3"
 description = "FreekTweak — firewall and privacy tweaker"
 authors = ["FreekTweak"]
 edition = "2021"
