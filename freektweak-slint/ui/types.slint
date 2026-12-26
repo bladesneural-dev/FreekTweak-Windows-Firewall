@@ -1,0 +1,126 @@
+export struct TrafficSample {
+    rx: float,
+    tx: float,
+}
+
+export struct ConnRow {
+    key: string,
+    pid: int,
+    name: string,
+    path: string,
+    local: string,
+    remote: string,
+    host: string,
+    service: string,
+    cc: string,
+    state: string,
+    direction: string,
+    proto: string,
+    group: bool,
+    expanded: bool,
+    established: int,
+    listening: int,
+    blocked: bool,
+    can_block: bool,
+}
+
+export struct FirewallRow {
+    key: string,
+    name: string,
+    path: string,
+    status: string,
+    last: string,
+    active: bool,
+    established: int,
+    blocked_out: bool,
+    blocked_in: bool,
+    can_block: bool,
+    system: bool,
+    source: string,
+}
+
+export struct EventRow {
+    key: string,
+    kind: string,
+    process: string,
+    path: string,
+    remote: string,
+    host: string,
+    detail: string,
+    time: string,
+    muted: bool,
+    can_mute: bool,
+}
+
+export struct TweakRow {
+    id: string,
+    title: string,
+    desc: string,
+    category: string,
+    state: int,
+    risky: bool,
+}
+
+export struct PacketRow {
+    time: string,
+    direction: string,
+    src: string,
+    dst: string,
+    proto: string,
+    pid: int,
+    process: string,
+    path: string,
+    info: string,
+    size: string,
+}
+
+export struct AutorunRow {
+    id: string,
+    name: string,
+    command: string,
+    source: string,
+    enabled: bool,
+    exe: string,
+    desc: string,
+    publisher: string,
+}
+
+export struct CleanerRow {
+    id: string,
+    title: string,
+    desc: string,
+    category: string,
+    detail: string,
+}
+
+export struct MutedRow {
+    key: string,
+    label: string,
+}
+
+export struct WebNodeItem {
+    ip: string,
+    label: string,
+    host: string,
+    sni: string,
+    ports: string,
+    cc: string,
+    state: string,
+    direction: string,
+    live_count: int,
+    hist_count: int,
+    bytes_text: string,
+    blocked: bool,
+    nx: float,
+    ny: float,
+    in_orbit: bool,
+}
+
+export struct TopAppRow {
+    pid: int,
+    name: string,
+    path: string,
+    established: int,
+    hosts: int,
+}
+

@@ -1,0 +1,54 @@
+# FreekTweak — aggressive endpoints (FUNCTIONAL RISK!)
+#
+# These block connectivity-critical Microsoft services. Applying this list
+# may break: Microsoft account sign-in (login.live.com, login.microsoftonline),
+# the "no internet" indicator (NCSI), push notifications (WNS), DRM/licensing
+# and activation checks, Xbox Live, the Microsoft Store catalog and Defender
+# cloud (MAPS/SmartScreen) lookups. Apply only if you know what you're doing.
+#
+# --- Microsoft account / Entra ID auth ---
+login.live.com
+login.live.com.nsatc.net
+acctcdn.msauth.net
+logincdn.msftauth.net
+login.microsoftonline.com
+login.windows.net
+login.microsoft.com
+# --- NCSI connectivity check ("no internet" indicator) ---
+msftncsi.com
+www.msftncsi.com
+dns.msftncsi.com
+msftncsi.com.edgesuite.net
+msftconnecttest.com
+www.msftconnecttest.com
+ipv6.msftconnecttest.com
+# --- Windows Push Notification Service ---
+client.wns.windows.com
+wns.notify.windows.com
+wns.notify.windows.com.akadns.net
+db3wns.notify.windows.com.akadns.net
+dm3p.wns.windows.com
+# --- Licensing / activation / DRM ---
+sls.microsoft.com
+activation-v2.sls.microsoft.com
+validation-v2.sls.microsoft.com
+licensing.mp.microsoft.com
+licensing.md.mp.microsoft.com
+# --- Microsoft Store ---
+purchase.mp.microsoft.com
+displaycatalog.mp.microsoft.com
+storecatalogrevocation.storequality.microsoft.com
+# --- Xbox Live ---
+login.xboxlive.com
+xsts.auth.xboxlive.com
+settings-ssl.xboxlive.com
+xactivity.xboxlive.com
+title.mgt.xboxlive.com
+xvc.services.xboxlive.com
+# --- Defender cloud (MAPS) / SmartScreen ---
+wdcp.microsoft.com
+wdcpalt.microsoft.com
+smartscreen.microsoft.com
+smartscreen-prod.microsoft.com
+urs.smartscreen.microsoft.com
+checkappexec.microsoft.com

@@ -1,0 +1,28 @@
+[package]
+name = "freektweak-slint"
+version = "0.1.0"
+description = "FreekTweak desktop client built with Rust and Slint"
+authors = ["FreekTweak"]
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+build = "build.rs"
+
+[dependencies]
+chrono = "0.4.42"
+freektweak-core = { path = "../freektweak-core" }
+slint = "=1.19.1"
+tray-icon = "=0.25.1"
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+rfd = "=0.15.4"
+
+[build-dependencies]
+slint-build = "=1.19.1"
+embed-resource = "=3.0.12"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1

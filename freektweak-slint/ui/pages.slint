@@ -1,0 +1,439 @@
+import { LineEdit, ScrollView, ListView, ComboBox } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Card, Card2, EmptyState, FtSwitch, IconButton, KpiChip, PageTitle, PillButton, StatusPill, SubTab, ToggleLine, UiIcon } from "components.slint";
+import { ConnRow, EventRow, FirewallRow, TopAppRow, TrafficSample, TweakRow } from "types.slint";
+
+component RangeBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+
+    height: 24px;
+    border-radius: 6px;
+    background: root.active ? @linear-gradient(180deg, Theme.accent-soft, Theme.accent) : transparent;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Text {
+        x: 0;
+        width: parent.width;
+        text: root.label;
+        color: root.active ? #091020 : (ta.has-hover ? Theme.text : Theme.text-dim);
+        font-size: 11px;
+        font-weight: 650;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component DashboardPage inherits Rectangle {
+    in-out property <int> sub: 0;
+    in-out property <int> range: 0;
+    in property <string> rx-rate;
+    in property <string> tx-rate;
+    in property <string> rx-total;
+    in property <string> tx-total;
+    in property <string> graph-scale;
+    in property <image> graph-image;
+    in property <string> established;
+    in property <string> conn-count;
+    in property <[TopAppRow]> top-apps;
+    callback open-web(int, string, string);
+    callback privacy-apply();
+    callback hosts-apply();
+
+    // gw-subtabs: strip + ranges (как в Tauri-версии)
+    Rectangle {
+        x: 18px;
+        y: 14px;
+        width: parent.width - 36px;
+        height: 34px;
+
+        HorizontalLayout {
+            x: 0;
+            y: 1px;
+            width: parent.width;
+            height: 32px;
+            spacing: 4px;
+
+            SubTab {
+                svg: @image-url("icons/activity.svg");
+                label: "Активность";
+                active: root.sub == 0;
+                clicked => { root.sub = 0; }
+            }
+            SubTab {
+                svg: @image-url("icons/chart.svg");
+                label: "Трафик";
+                active: root.sub == 1;
+                clicked => { root.sub = 1; }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            Rectangle {
+                width: root.sub == 0 ? 150px : 0px;
+                visible: root.sub == 0;
+                height: 30px;
+                border-radius: 9px;
+                border-width: 1px;
+                border-color: Theme.border-soft;
+                background: Theme.card;
+
+                HorizontalLayout {
+                    x: 3px;
+                    y: 3px;
+                    width: parent.width - 6px;
+                    height: 24px;
+                    spacing: 2px;
+                    RangeBtn { horizontal-stretch: 1; label: "5м"; active: root.range == 0; clicked => { root.range = 0; } }
+                    RangeBtn { horizontal-stretch: 1; label: "1м"; active: root.range == 1; clicked => { root.range = 1; } }
+                    RangeBtn { horizontal-stretch: 1; label: "30с"; active: root.range == 2; clicked => { root.range = 2; } }
+                }
+            }
+        }
+    }
+
+    // ---------- Активность: GlassWire-график ----------
+    if root.sub == 0 : Card {
+        x: 18px;
+        y: 58px;
+        width: parent.width - 36px;
+        height: parent.height - 148px;
+        clip: true;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height * 0.55;
+            background: @radial-gradient(circle, Theme.accent.transparentize(93%), transparent 72%);
+        }
+
+        Text {
+            x: 16px;
+            y: 12px;
+            text: root.graph-scale;
+            color: Theme.text-mut;
+            font-size: 11px;
+        }
+
+        Rectangle {
+            x: 16px;
+            y: parent.height * 0.32 - 16px;
+            width: parent.width - 32px;
+            height: 1px;
+            background: Theme.border-soft.transparentize(50%);
+        }
+        Rectangle {
+            x: 16px;
+            y: parent.height * 0.52 - 16px;
+            width: parent.width - 32px;
+            height: 1px;
+            background: Theme.border-soft.transparentize(50%);
+        }
+        Rectangle {
+            x: 16px;
+            y: parent.height * 0.72 - 16px;
+            width: parent.width - 32px;
+            height: 1px;
+            background: Theme.border-soft.transparentize(50%);
+        }
+        Rectangle {
+            x: 16px;
+            y: parent.height - 46px;
+            width: parent.width - 32px;
+            height: 1px;
+            background: Theme.border;
+        }
+
+
+        HorizontalLayout {
+            x: 16px;
+            y: parent.height - 32px;
+            height: 18px;
+            spacing: 16px;
+
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.accent;
+                drop-shadow-color: Theme.accent;
+                drop-shadow-blur: 6px;
+            }
+            Text {
+                text: "Загрузка " + root.rx-rate;
+                color: Theme.text;
+                font-size: 11.5px;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.up;
+                drop-shadow-color: Theme.up;
+                drop-shadow-blur: 6px;
+            }
+            Text {
+                text: "Отправка " + root.tx-rate;
+                color: Theme.text;
+                font-size: 11.5px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "↓ " + root.rx-total + " · ↑ " + root.tx-total;
+                color: Theme.text-mut;
+                font-size: 11.5px;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Мини-навигатор под графиком
+    if root.sub == 0 : Card2 {
+        x: 18px;
+        y: parent.height - 78px;
+        width: parent.width - 36px;
+        height: 64px;
+
+        Rectangle {
+            x: 8px;
+            y: 6px;
+            width: parent.width - 16px;
+            height: parent.height - 12px;
+            clip: true;
+
+
+            Image {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                source: root.graph-image;
+                image-fit: fill;
+                opacity: 0.7;
+            }
+
+            Rectangle {
+                x: parent.width * (root.range == 0 ? 0 : (root.range == 1 ? 0.8 : 0.966));
+                y: 0;
+                width: parent.width * (root.range == 0 ? 1 : (root.range == 1 ? 0.2 : 0.034));
+                height: parent.height;
+                border-width: 1px;
+                border-color: Theme.accent.transparentize(55%);
+                background: Theme.accent.transparentize(88%);
+            }
+        }
+    }
+
+    // ---------- Трафик: chips + быстрые действия + топ приложений ----------
+    if root.sub == 1 : Rectangle {
+        x: 18px;
+        y: 58px;
+        width: parent.width - 36px;
+        height: parent.height - 72px;
+
+        HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: 62px;
+            spacing: 12px;
+
+            KpiChip {
+                horizontal-stretch: 1;
+                svg: @image-url("icons/arrowDown.svg");
+                tone: Theme.accent;
+                value: root.rx-total;
+                label: "Загружено";
+            }
+            KpiChip {
+                horizontal-stretch: 1;
+                svg: @image-url("icons/arrowUp.svg");
+                tone: Theme.up;
+                value: root.tx-total;
+                label: "Отправлено";
+            }
+            KpiChip {
+                horizontal-stretch: 1;
+                svg: @image-url("icons/activity.svg");
+                tone: Theme.ok;
+                value: root.established;
+                label: "Установлено";
+            }
+            KpiChip {
+                horizontal-stretch: 1;
+                svg: @image-url("icons/web.svg");
+                tone: Theme.warn;
+                value: root.conn-count;
+                label: "Всего соединений";
+            }
+        }
+
+        Card {
+            x: 0;
+            y: 74px;
+            width: parent.width;
+            height: 70px;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+                alignment: center;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                    alignment: center;
+                    spacing: 3px;
+                    Text {
+                        text: "Быстрые действия";
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 650;
+                    }
+                    Text {
+                        text: "Применить рекомендуемые настройки приватности и блокировать рекламу";
+                        color: Theme.text-mut;
+                        font-size: 10.5px;
+                        overflow: elide;
+                    }
+                }
+                PillButton {
+                    width: 168px;
+                    text: "Приватность";
+                    primary: true;
+                    clicked => { root.privacy-apply(); }
+                }
+                PillButton {
+                    width: 184px;
+                    text: "Блокировать рекламу";
+                    clicked => { root.hosts-apply(); }
+                }
+            }
+        }
+
+        Text {
+            x: 2px;
+            y: 158px;
+            height: 18px;
+            text: "ТОП ПРИЛОЖЕНИЙ  " + root.top-apps.length;
+            color: Theme.text-mut;
+            font-size: 11.5px;
+            font-weight: 700;
+        }
+
+        Card {
+            x: 0;
+            y: 182px;
+            width: parent.width;
+            height: parent.height - 182px;
+
+            if root.top-apps.length == 0 : EmptyState {
+                width: parent.width;
+                height: parent.height;
+                text: "Активных приложений пока нет";
+            }
+
+            ListView {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+
+                for app in root.top_apps : Rectangle {
+                    height: 52px;
+
+                    Rectangle {
+                        y: parent.height - 1px;
+                        width: parent.width;
+                        height: 1px;
+                        background: Theme.border-soft.transparentize(40%);
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        alignment: center;
+
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            border-radius: 8px;
+                            background: Theme.card2;
+                            UiIcon {
+                                x: 9px;
+                                y: 9px;
+                                size: 16px;
+                                svg: @image-url("icons/appFallback.svg");
+                                color: Theme.text-dim;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: app.name;
+                                color: Theme.text;
+                                font-size: 12.5px;
+                                font-weight: 650;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: app.established + " установлено · " + app.hosts + " хостов";
+                                color: Theme.text-mut;
+                                font-size: 10.5px;
+                                overflow: elide;
+                            }
+                        }
+                        PillButton {
+                            width: 96px;
+                            height: 28px;
+                            text: "Паутина";
+                            svg: @image-url("icons/web.svg");
+                            has-icon: true;
+                            clicked => { root.open-web(app.pid, app.name, app.path); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component PlaceholderPage inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    Card {
+        x: 18px;
+        y: 18px;
+        width: parent.width - 36px;
+        height: parent.height - 36px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 10px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: root.subtitle;
+                color: Theme.text-mut;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

@@ -1,0 +1,608 @@
+import { ComboBox, LineEdit, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Card, EmptyState, FtSwitch, IconButton, PageTitle, PillButton, StatusPill, SubTab, ToggleLine, UiIcon } from "components.slint";
+import { AutorunRow, CleanerRow, TweakRow } from "types.slint";
+
+
+
+component StateCard inherits Card {
+    in property <string> title;
+    in property <string> desc;
+    in property <string> state_text;
+    in property <brush> state_tone: Theme.text-dim;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                alignment: center;
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 680;
+                }
+                Text {
+                    text: root.desc;
+                    color: Theme.text-mut;
+                    font-size: 10.5px;
+                    wrap: word-wrap;
+                }
+            }
+            StatusPill {
+                text: root.state_text;
+                tone: root.state_tone;
+                filled: true;
+            }
+        }
+        @children
+    }
+}
+
+component AutorunRowView inherits Rectangle {
+    in property <AutorunRow> data;
+    callback set_enabled(bool);
+    callback delete_entry();
+
+    height: 56px;
+    Rectangle {
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border-soft.transparentize(35%);
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: data.name;
+                color: data.enabled ? Theme.text : Theme.text-mut;
+                font-size: 11.5px;
+                font-weight: 640;
+                overflow: elide;
+            }
+            Text {
+                text: data.command;
+                color: Theme.text-mut;
+                font-size: 9.5px;
+                overflow: elide;
+            }
+            Text {
+                text: (data.publisher != "" ? data.publisher + " · " : "") + data.source;
+                color: Theme.text-mut.transparentize(20%);
+                font-size: 9px;
+                overflow: elide;
+            }
+        }
+        FtSwitch {
+            checked: data.enabled;
+            toggled(v) => { root.set_enabled(v); }
+        }
+        IconButton {
+            svg: @image-url("icons/trash.svg");
+            danger: true;
+            clicked => { root.delete_entry(); }
+        }
+    }
+}
+
+component CleanerRowView inherits Rectangle {
+    in property <CleanerRow> data;
+    height: 44px;
+    Rectangle {
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border-soft.transparentize(35%);
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Rectangle {
+            width: 92px;
+            HorizontalLayout {
+                alignment: start;
+                StatusPill {
+                    text: data.category;
+                    tone: Theme.warn;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: data.title + " — " + data.desc;
+                color: Theme.text;
+                font-size: 10.5px;
+                overflow: elide;
+            }
+            Text {
+                text: data.detail;
+                color: Theme.text-mut;
+                font-size: 9.5px;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component ProtectPage inherits Rectangle {
+    in-out property <int> tab: 0;
+    in property <[TweakRow]> privacy_rows;
+    in property <[CleanerRow]> cleaner_rows;
+    in property <string> cleaner_status: "";
+    in property <[AutorunRow]> autorun_rows;
+    in property <int> updates_state;
+    in property <int> defender_state;
+    in property <bool> defender_installed: true;
+    in property <int> hosts_state;
+    in property <int> hosts_count;
+    in-out property <bool> hosts_telemetry: true;
+    in-out property <bool> hosts_ads: true;
+    in-out property <bool> hosts_trackers: true;
+    in-out property <bool> hosts_aggressive: false;
+    in property <string> bypass_engine: "none";
+    in property <string> bypass_detail: "";
+    in property <bool> bypass_zapret;
+    in property <bool> bypass_byedpi;
+    in property <bool> bypass_proxy;
+    in property <bool> bypass_running;
+    in property <[string]> bypass_strategies;
+
+    callback privacy_toggle(string, bool);
+    callback privacy_apply_all();
+    callback cleaner_scan();
+    callback cleaner_fix();
+    callback autorun_set(string, bool);
+    callback autorun_delete(string);
+    callback updates_apply(bool);
+    callback defender_apply(bool);
+    callback hosts_apply();
+    callback hosts_restore();
+    callback bypass_install();
+    callback bypass_open_dir();
+    callback bypass_stop();
+    callback bypass_zapret_start(string);
+    callback bypass_byedpi_start(string);
+    callback bypass_proxy_set(bool);
+    callback protect_refresh();
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 60px;
+
+        HorizontalLayout {
+            x: 18px;
+            y: 12px;
+            width: parent.width - 36px;
+            height: 36px;
+            spacing: 4px;
+            SubTab {
+                label: "Приватность";
+                svg: @image-url("icons/lock.svg");
+                active: root.tab == 0;
+                clicked => { root.tab = 0; }
+            }
+            SubTab {
+                label: "Очистка";
+                svg: @image-url("icons/broom.svg");
+                active: root.tab == 1;
+                clicked => { root.tab = 1; }
+            }
+            SubTab {
+                label: "Автозапуск";
+                svg: @image-url("icons/rocket.svg");
+                active: root.tab == 2;
+                clicked => { root.tab = 2; }
+            }
+            SubTab {
+                label: "Обновления";
+                svg: @image-url("icons/updates.svg");
+                active: root.tab == 3;
+                clicked => { root.tab = 3; }
+            }
+            SubTab {
+                label: "Hosts";
+                svg: @image-url("icons/hosts.svg");
+                active: root.tab == 4;
+                clicked => { root.tab = 4; }
+            }
+            SubTab {
+                label: "Defender";
+                svg: @image-url("icons/shield.svg");
+                active: root.tab == 5;
+                clicked => { root.tab = 5; }
+            }
+            SubTab {
+                label: "Обход";
+                svg: @image-url("icons/bypass.svg");
+                active: root.tab == 6;
+                clicked => { root.tab = 6; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+
+    Rectangle {
+        x: 18px;
+        y: 72px;
+        width: parent.width - 36px;
+        height: parent.height - 90px;
+
+        // ---------- privacy ----------
+        if root.tab == 0 : VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            spacing: 10px;
+            HorizontalLayout {
+                height: 34px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Отключение телеметрии и слежения Windows. Каждый пункт обратим.";
+                    color: Theme.text-mut;
+                    font-size: 10.5px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                PillButton {
+                    width: 198px;
+                    text: "Применить рекомендуемые";
+                    primary: true;
+                    clicked => { root.privacy_apply_all(); }
+                }
+            }
+            Card {
+                vertical-stretch: 1;
+                clip: true;
+                VerticalLayout {
+                    if root.privacy_rows.length == 0 : EmptyState {
+                        text: "Загрузка…";
+                    }
+                    ListView {
+                        vertical-stretch: 1;
+                        for tweak in root.privacy_rows : ToggleLine {
+                            title: tweak.title;
+                            desc: tweak.desc;
+                            checked: tweak.state == 2;
+                            enabled: tweak.state != 0;
+                            toggled(v) => { root.privacy_toggle(tweak.id, v); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- cleaner ----------
+        if root.tab == 1 : VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            spacing: 10px;
+            HorizontalLayout {
+                height: 34px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.cleaner_status != "" ? root.cleaner_status : "Поиск битых записей реестра. Перед исправлением создаётся резервная копия.";
+                    color: Theme.text-mut;
+                    font-size: 10.5px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                PillButton {
+                    width: 110px;
+                    text: "Сканировать";
+                    primary: true;
+                    clicked => { root.cleaner_scan(); }
+                }
+                PillButton {
+                    width: 140px;
+                    text: "Исправить все";
+                    danger: true;
+                    enabled: root.cleaner_rows.length > 0;
+                    clicked => { root.cleaner_fix(); }
+                }
+            }
+            Card {
+                vertical-stretch: 1;
+                clip: true;
+                VerticalLayout {
+                    if root.cleaner_rows.length == 0 : EmptyState {
+                        text: "Нажмите «Сканировать», чтобы проверить реестр";
+                    }
+                    if root.cleaner_rows.length != 0 : ListView {
+                        vertical-stretch: 1;
+                        for row in root.cleaner_rows : CleanerRowView {
+                            data: row;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- autorun ----------
+        if root.tab == 2 : VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            spacing: 10px;
+            HorizontalLayout {
+                height: 34px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Программы в автозапуске. Отключение обратимо, удаление сохраняет резервную копию.";
+                    color: Theme.text-mut;
+                    font-size: 10.5px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                PillButton {
+                    width: 110px;
+                    text: "Обновить";
+                    clicked => { root.protect_refresh(); }
+                }
+            }
+            Card {
+                vertical-stretch: 1;
+                clip: true;
+                VerticalLayout {
+                    if root.autorun_rows.length == 0 : EmptyState {
+                        text: "Записи автозапуска не найдены";
+                    }
+                    if root.autorun_rows.length != 0 : ListView {
+                        vertical-stretch: 1;
+                        for row in root.autorun_rows : AutorunRowView {
+                            data: row;
+                            set_enabled(v) => { root.autorun_set(row.id, v); }
+                            delete_entry() => { root.autorun_delete(row.id); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- updates ----------
+        if root.tab == 3 : VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            spacing: 10px;
+            StateCard {
+                vertical-stretch: 1;
+                title: "Блокировка обновлений Windows";
+                desc: "Отключает службы и задачи Windows Update. Обратимо в один клик. Рекомендуется создать точку восстановления.";
+                state_text: root.updates_state == 2 ? "Заблокированы" : (root.updates_state == 1 ? "Работают" : "Неизвестно");
+                state_tone: root.updates_state == 2 ? Theme.warn : (root.updates_state == 1 ? Theme.ok : Theme.text-dim);
+                HorizontalLayout {
+                    spacing: 8px;
+                    PillButton {
+                        width: 150px;
+                        text: "Заблокировать";
+                        danger: true;
+                        enabled: root.updates_state != 2;
+                        clicked => { root.updates_apply(true); }
+                    }
+                    PillButton {
+                        width: 150px;
+                        text: "Разблокировать";
+                        primary: true;
+                        enabled: root.updates_state == 2;
+                        clicked => { root.updates_apply(false); }
+                    }
+                }
+            }
+        }
+
+        // ---------- hosts ----------
+        if root.tab == 4 : VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            spacing: 10px;
+            StateCard {
+                title: "Блокировка доменов через hosts";
+                desc: "Записывает блок в системный файл hosts. Блок чётко помечен и удаляется без следов. Агрессивный список может нарушить вход в аккаунт Microsoft и Xbox.";
+                state_text: root.hosts_state == 2 ? "Активна" : (root.hosts_state == 1 ? "Выключена" : "Неизвестно");
+                state_tone: root.hosts_state == 2 ? Theme.ok : Theme.text-dim;
+                VerticalLayout {
+                    spacing: 4px;
+                    ToggleLine {
+                        title: "Телеметрия";
+                        desc: "Серверы сбора диагностики Microsoft";
+                        checked <=> root.hosts_telemetry;
+                        toggled(v) => { root.hosts_telemetry = v; }
+                    }
+                    ToggleLine {
+                        title: "Реклама";
+                        desc: "Рекламные и аналитические домены";
+                        checked <=> root.hosts_ads;
+                        toggled(v) => { root.hosts_ads = v; }
+                    }
+                    ToggleLine {
+                        title: "Трекеры";
+                        desc: "Домены отслеживания активности";
+                        checked <=> root.hosts_trackers;
+                        toggled(v) => { root.hosts_trackers = v; }
+                    }
+                    ToggleLine {
+                        title: "Агрессивный список";
+                        desc: "Может нарушить работу сервисов Microsoft — включайте осознанно";
+                        checked <=> root.hosts_aggressive;
+                        toggled(v) => { root.hosts_aggressive = v; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Доменов в выборке: " + root.hosts_count;
+                        color: Theme.text-dim;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                    }
+                    PillButton {
+                        width: 130px;
+                        text: "Применить";
+                        primary: true;
+                        clicked => { root.hosts_apply(); }
+                    }
+                    PillButton {
+                        width: 130px;
+                        text: "Восстановить";
+                        danger: true;
+                        enabled: root.hosts_state == 2;
+                        clicked => { root.hosts_restore(); }
+                    }
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+
+        // ---------- defender ----------
+        if root.tab == 5 : VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            spacing: 10px;
+            StateCard {
+                vertical-stretch: 1;
+                title: "Windows Defender";
+                desc: "Полное отключение антивируса через политики и службы. Внимание: система останется без встроенной защиты. Действие требует перезагрузки и обратимо.";
+                state_text: !root.defender_installed ? "Удалён из системы" : (root.defender_state == 2 ? "Отключён" : (root.defender_state == 1 ? "Работает" : "Частично"));
+                state_tone: !root.defender_installed ? Theme.text-dim : (root.defender_state == 2 ? Theme.danger : (root.defender_state == 1 ? Theme.ok : Theme.warn));
+                HorizontalLayout {
+                    spacing: 8px;
+                    PillButton {
+                        width: 150px;
+                        text: "Отключить";
+                        danger: true;
+                        enabled: root.defender_installed && root.defender_state != 2;
+                        clicked => { root.defender_apply(true); }
+                    }
+                    PillButton {
+                        width: 150px;
+                        text: "Включить";
+                        primary: true;
+                        enabled: root.defender_installed && root.defender_state != 1;
+                        clicked => { root.defender_apply(false); }
+                    }
+                }
+            }
+        }
+
+        // ---------- bypass ----------
+        if root.tab == 6 : VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            spacing: 10px;
+            StateCard {
+                vertical-stretch: 1;
+                title: "Обход блокировок (zapret / ByeDPI)";
+                desc: "Инструменты скачиваются в папку tools. Zapret использует WinDivert, ByeDPI работает как локальный прокси.";
+                state_text: root.bypass_running ? (root.bypass_engine + " · " + root.bypass_detail) : "Не запущен";
+                state_tone: root.bypass_running ? Theme.ok : Theme.text-dim;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    PillButton {
+                        width: 170px;
+                        text: "Скачать инструменты";
+                        primary: true;
+                        enabled: !root.bypass_zapret && !root.bypass_byedpi;
+                        clicked => { root.bypass_install(); }
+                    }
+                    PillButton {
+                        width: 130px;
+                        text: "Открыть папку";
+                        clicked => { root.bypass_open_dir(); }
+                    }
+                    PillButton {
+                        width: 130px;
+                        text: "Остановить всё";
+                        danger: true;
+                        enabled: root.bypass_running || root.bypass_proxy;
+                        clicked => { root.bypass_stop(); }
+                    }
+                }
+
+                if root.bypass_strategies.length > 0 : HorizontalLayout {
+                    spacing: 8px;
+                    height: 34px;
+                    Text {
+                        text: "zapret:";
+                        color: Theme.text-dim;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                    strat := ComboBox {
+                        horizontal-stretch: 1;
+                        height: 32px;
+                        model: root.bypass_strategies;
+                    }
+                    PillButton {
+                        width: 110px;
+                        text: "Запустить";
+                        primary: true;
+                        enabled: !root.bypass_running;
+                        clicked => { root.bypass_zapret_start(strat.current-value); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    height: 34px;
+                    Text {
+                        text: "ByeDPI:";
+                        color: Theme.text-dim;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                    args := LineEdit {
+                        horizontal-stretch: 1;
+                        height: 32px;
+                        text: "-s1 -q1 -Y -Ar -s5 -o1+s -At -d1 -r1+s -s6";
+                        placeholder-text: "Аргументы ciadpi";
+                    }
+                    PillButton {
+                        width: 110px;
+                        text: "Запустить";
+                        primary: true;
+                        enabled: !root.bypass_running && root.bypass_byedpi;
+                        clicked => { root.bypass_byedpi_start(args.text); }
+                    }
+                }
+
+                ToggleLine {
+                    title: "Системный прокси 127.0.0.1:1080";
+                    desc: "Направляет трафик Windows через запущенный ByeDPI";
+                    checked: root.bypass_proxy;
+                    toggled(v) => { root.bypass_proxy_set(v); }
+                }
+            }
+        }
+    }
+}

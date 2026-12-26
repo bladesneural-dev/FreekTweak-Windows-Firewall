@@ -1,0 +1,306 @@
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Card, EmptyState, IconButton, PillButton, ToggleLine, UiIcon } from "components.slint";
+import { MutedRow, TweakRow } from "types.slint";
+
+component SectionTitle inherits Text {
+    in property <string> label;
+    text: root.label;
+    color: Theme.text-mut;
+    font-size: 10.5px;
+    font-weight: 750;
+    letter-spacing: 0.8px;
+}
+
+component ThemeCard inherits Rectangle {
+    in property <string> label;
+    in property <string> desc;
+    in property <brush> swatch;
+    in property <brush> swatch2;
+    in property <bool> active;
+    callback clicked();
+
+    height: 86px;
+    border-radius: 12px;
+    border-width: 1.5px;
+    border-color: root.active ? Theme.accent : Theme.border-soft;
+    background: Theme.card;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 6px;
+        Rectangle {
+            height: 30px;
+            border-radius: 7px;
+            background: @linear-gradient(135deg, root.swatch 55%, root.swatch2 55%);
+            border-width: 1px;
+            border-color: Theme.border-soft;
+        }
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: 11.5px;
+            font-weight: 650;
+        }
+        Text {
+            text: root.desc;
+            color: Theme.text-mut;
+            font-size: 9.5px;
+            overflow: elide;
+        }
+    }
+}
+
+component MutedRowView inherits Rectangle {
+    in property <MutedRow> data;
+    callback unmute();
+    height: 38px;
+    Rectangle {
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border-soft.transparentize(35%);
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 8px;
+        UiIcon {
+            size: 14px;
+            svg: @image-url("icons/bellOff.svg");
+            color: Theme.text-mut;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: data.label;
+            color: Theme.text;
+            font-size: 10.5px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        IconButton {
+            svg: @image-url("icons/close.svg");
+            clicked => { root.unmute(); }
+        }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    in property <bool> opt_autostart;
+    in property <bool> opt_start_minimized;
+    in property <bool> opt_minimize_to_tray;
+    in property <bool> opt_notifications;
+    in property <bool> opt_update_check;
+    in property <bool> opt_geoip_online;
+    in property <int> theme_index;
+    in property <[TweakRow]> alert_rows;
+    in property <[MutedRow]> muted_rows;
+    in property <string> update_status: "";
+    in property <bool> update_available;
+    in property <string> version_line: "";
+
+    callback set_option(string, bool);
+    callback alert_toggle(string, bool);
+    callback test_notification();
+    callback unmute(string);
+    callback add_muted();
+    callback update_check_now();
+    callback update_install();
+    callback create_restore_point();
+
+    ScrollView {
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            alignment: start;
+
+            SectionTitle { label: "ОБЩИЕ"; }
+            Card {
+                VerticalLayout {
+                ToggleLine {
+                    title: "Автозапуск с Windows";
+                    desc: "Запуск с правами администратора потребует подтверждения UAC при входе";
+                    checked: root.opt_autostart;
+                    toggled(v) => { root.set_option("autostart", v); }
+                }
+                ToggleLine {
+                    title: "Запускать свёрнутым";
+                    desc: "При автозапуске окно не показывается — приложение сразу в трее";
+                    checked: root.opt_start_minimized;
+                    toggled(v) => { root.set_option("start_minimized", v); }
+                }
+                ToggleLine {
+                    title: "Сворачивать в трей";
+                    desc: "Закрытие окна оставляет мониторинг работать в области уведомлений";
+                    checked: root.opt_minimize_to_tray;
+                    toggled(v) => { root.set_option("minimize_to_tray", v); }
+                }
+                ToggleLine {
+                    title: "Уведомления";
+                    desc: "Всплывающие окна FreekTweak о новых событиях сети и системы";
+                    checked: root.opt_notifications;
+                    toggled(v) => { root.set_option("notifications", v); }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-bottom: 8px;
+                    spacing: 8px;
+                    PillButton {
+                        width: 150px;
+                        height: 28px;
+                        text: "Тест уведомления";
+                        clicked => { root.test_notification(); }
+                    }
+                    PillButton {
+                        width: 212px;
+                        height: 28px;
+                        text: "Создать точку восстановления";
+                        clicked => { root.create_restore_point(); }
+                    }
+                }
+                ToggleLine {
+                    title: "Онлайн-геолокация IP";
+                    desc: "Отправляет неизвестные адреса в ip-api.com для флагов стран. Выключено по умолчанию";
+                    checked: root.opt_geoip_online;
+                    toggled(v) => { root.set_option("geoip_online", v); }
+                }
+                }
+            }
+
+            SectionTitle { label: "ИСКЛЮЧЕНИЯ УВЕДОМЛЕНИЙ"; }
+            Card {
+                VerticalLayout {
+                    HorizontalLayout {
+                        height: 36px;
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Приложения без всплывающих уведомлений";
+                            color: Theme.text-dim;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                        }
+                        PillButton {
+                            width: 130px;
+                            height: 28px;
+                            text: "Добавить .exe";
+                            clicked => { root.add_muted(); }
+                        }
+                    }
+                    if root.muted_rows.length == 0 : Text {
+                        text: "Список пуст — уведомления показываются для всех приложений";
+                        color: Theme.text-mut;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                    }
+                    if root.muted_rows.length != 0 : ListView {
+                        height: min(190px, root.muted_rows.length * 38px + 2px);
+                        for row in root.muted_rows : MutedRowView {
+                            data: row;
+                            unmute() => { root.unmute(row.key); }
+                        }
+                    }
+                }
+            }
+
+            SectionTitle { label: "ТИПЫ ОПОВЕЩЕНИЙ"; }
+            Card {
+                VerticalLayout {
+                    for alert in root.alert_rows : ToggleLine {
+                        title: alert.title;
+                        desc: alert.desc;
+                        checked: alert.state == 2;
+                        toggled(v) => { root.alert_toggle(alert.id, v); }
+                    }
+                }
+            }
+
+            SectionTitle { label: "ОБНОВЛЕНИЕ FREEKTWEAK"; }
+            Card {
+                VerticalLayout {
+                ToggleLine {
+                    title: "Проверять обновления";
+                    desc: "Уведомлять о новых релизах на GitHub";
+                    checked: root.opt_update_check;
+                    toggled(v) => { root.set_option("update_check", v); }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+                    PillButton {
+                        width: 150px;
+                        height: 30px;
+                        text: "Проверить сейчас";
+                        primary: true;
+                        clicked => { root.update_check_now(); }
+                    }
+                    if root.update_available : PillButton {
+                        width: 150px;
+                        height: 30px;
+                        text: "Установить";
+                        danger: true;
+                        clicked => { root.update_install(); }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.update_status;
+                        color: Theme.text-mut;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                }
+            }
+
+            SectionTitle { label: "ТЕМА ОФОРМЛЕНИЯ"; }
+            HorizontalLayout {
+                spacing: 10px;
+                ThemeCard {
+                    horizontal-stretch: 1;
+                    label: "Obsidian";
+                    desc: "Тёмная синяя";
+                    swatch: #0f131e;
+                    swatch2: #5b8cff;
+                    active: root.theme_index == 0;
+                    clicked => { root.set_option("theme:obsidian", true); }
+                }
+                ThemeCard {
+                    horizontal-stretch: 1;
+                    label: "Neon";
+                    desc: "Кибер-неон";
+                    swatch: #070a12;
+                    swatch2: #22d3ee;
+                    active: root.theme_index == 1;
+                    clicked => { root.set_option("theme:neon", true); }
+                }
+                ThemeCard {
+                    horizontal-stretch: 1;
+                    label: "Glacier";
+                    desc: "Светлая";
+                    swatch: #f3f6fc;
+                    swatch2: #3b6fe0;
+                    active: root.theme_index == 2;
+                    clicked => { root.set_option("theme:glacier", true); }
+                }
+            }
+
+            Text {
+                text: root.version_line;
+                color: Theme.text-mut.transparentize(20%);
+                font-size: 9.5px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

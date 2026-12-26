@@ -1,0 +1,460 @@
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ConfirmOverlay, NavButton } from "components.slint";
+import { DashboardPage } from "pages.slint";
+import { ConnectionsPage, EventsPage, FirewallPage } from "network.slint";
+import { ProtectPage } from "protect.slint";
+import { DebuggerPage } from "debugger.slint";
+import { SettingsPage } from "settings.slint";
+import { WebOverlay } from "web.slint";
+import { AutorunRow, CleanerRow, ConnRow, EventRow, FirewallRow, MutedRow, PacketRow, TopAppRow, TrafficSample, TweakRow, WebNodeItem } from "types.slint";
+export { AutorunRow, CleanerRow, ConnRow, EventRow, FirewallRow, MutedRow, PacketRow, TopAppRow, TrafficSample, TweakRow, WebNodeItem, Theme }
+
+export component AppWindow inherits Window {
+    title: "FreekTweak";
+    icon: @image-url("icon.png");
+    min-width: 740px;
+    min-height: 500px;
+    preferred-width: 780px;
+    preferred-height: 540px;
+    background: @linear-gradient(135deg, Theme.bg 0%, Theme.bg-elev 58%, Theme.card2 100%);
+
+    in-out property <int> page: 0;
+    in-out property <bool> light_theme: false;
+
+    changed light_theme => {
+        Palette.color-scheme = root.light_theme ? ColorScheme.light : ColorScheme.dark;
+    }
+    in property <string> rx-rate: "0 КБ";
+    in property <string> tx-rate: "0 КБ";
+    in property <string> active-apps: "0";
+    in property <string> conn-count: "0";
+    in property <string> firewall-state: "Проверка…";
+    in-out property <int> graph-sub: 0;
+    in-out property <int> graph-range: 0;
+    in property <string> graph-scale: "—";
+    in property <string> rx-total: "0 Б";
+    in property <string> tx-total: "0 Б";
+    in property <string> established: "0";
+    in property <image> graph-image;
+    in property <[TopAppRow]> top-apps;
+    in property <[ConnRow]> conn_rows;
+    in property <[FirewallRow]> fw_rows;
+    in property <[EventRow]> event_rows;
+    in property <bool> firewall_on: true;
+    in-out property <string> conn_filter;
+    in-out property <string> fw_filter;
+    in-out property <string> event_filter;
+    in-out property <bool> confirm_visible: false;
+    in property <string> confirm_title;
+    in property <string> confirm_message;
+    in property <string> confirm_button: "Подтвердить";
+
+    // debugger
+    in property <[PacketRow]> packet_rows;
+    in property <[string]> dbg_processes;
+    in property <bool> dbg_running;
+    in property <string> dbg_engine: "raw";
+
+    // protect
+    in property <[TweakRow]> privacy_rows;
+    in property <[CleanerRow]> cleaner_rows;
+    in property <string> cleaner_status: "";
+    in property <[AutorunRow]> autorun_rows;
+    in property <int> updates_state;
+    in property <int> defender_state;
+    in property <bool> defender_installed: true;
+    in property <int> hosts_state;
+    in property <int> hosts_count;
+    in-out property <bool> hosts_telemetry: true;
+    in-out property <bool> hosts_ads: true;
+    in-out property <bool> hosts_trackers: true;
+    in-out property <bool> hosts_aggressive: false;
+    in property <string> bypass_engine: "none";
+    in property <string> bypass_detail: "";
+    in property <bool> bypass_zapret;
+    in property <bool> bypass_byedpi;
+    in property <bool> bypass_proxy;
+    in property <bool> bypass_running;
+    in property <[string]> bypass_strategies;
+
+    // web overlay (Паутина)
+    in-out property <bool> web_visible: false;
+    in property <string> web_app_name;
+    in property <string> web_app_path;
+    in property <string> web_app_desc;
+    in property <string> web_app_publisher;
+    in property <bool> web_app_running;
+    in property <bool> web_app_blocked;
+    in property <int> web_app_established;
+    in property <int> web_app_total_live;
+    in-out property <string> web_filter: "all";
+    in-out property <string> web_selected_ip;
+    in property <[WebNodeItem]> web_nodes;
+    in property <string> web_sel_ip;
+    in property <string> web_sel_host;
+    in property <string> web_sel_sni;
+    in property <string> web_sel_ports;
+    in property <string> web_sel_cc;
+    in property <string> web_sel_state;
+    in property <string> web_sel_counts;
+    in property <string> web_sel_bytes;
+    in property <bool> web_sel_blocked;
+
+    callback open_web(int, string, string);
+    callback web_close();
+    callback web_refresh();
+    callback web_set_filter(string);
+    callback web_select_node(string);
+    callback web_toggle_app_block();
+    callback web_toggle_node_block(string);
+
+    // settings
+    in property <bool> opt_autostart;
+    in property <bool> opt_start_minimized;
+    in property <bool> opt_minimize_to_tray;
+    in property <bool> opt_notifications;
+    in property <bool> opt_update_check;
+    in property <bool> opt_geoip_online;
+    in property <int> theme_index;
+    in property <[TweakRow]> alert_rows;
+    in property <[MutedRow]> muted_rows;
+    in property <string> update_status: "";
+    in property <bool> update_available;
+    in property <string> version_line: "";
+
+    callback navigate(int);
+    callback toggle_conn(string);
+    callback block_app(string);
+    callback unblock_app(string);
+    callback block_endpoint(string, string);
+    callback toggle_firewall();
+    callback clear_rules();
+    callback toggle_mute(string, string);
+    callback clear_events();
+    callback refresh();
+    callback confirm_accept();
+    callback confirm_cancel();
+
+    // debugger
+    callback dbg_start(int);
+    callback dbg_stop();
+    callback dbg_clear();
+
+    // protect
+    callback privacy_toggle(string, bool);
+    callback privacy_apply_all();
+    callback cleaner_scan();
+    callback cleaner_fix();
+    callback autorun_set(string, bool);
+    callback autorun_delete(string);
+    callback updates_apply(bool);
+    callback defender_apply(bool);
+    callback hosts_apply();
+    callback hosts_restore();
+    callback bypass_install();
+    callback bypass_open_dir();
+    callback bypass_stop();
+    callback bypass_zapret_start(string);
+    callback bypass_byedpi_start(string);
+    callback bypass_proxy_set(bool);
+    callback protect_refresh();
+
+    // settings
+    callback set_option(string, bool);
+    callback alert_toggle(string, bool);
+    callback test_notification();
+    callback unmute(string);
+    callback add_muted();
+    callback update_check_now();
+    callback update_install();
+    callback create_restore_point();
+
+    init => {
+        Palette.color-scheme = ColorScheme.dark;
+    }
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 60px;
+        background: Theme.bg-elev.transparentize(7%);
+
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            width: parent.width;
+            background: Theme.border-soft;
+        }
+
+        HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            alignment: center;
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 10px;
+
+                HorizontalLayout {
+                    width: 136px;
+                    spacing: 8px;
+                    alignment: center;
+                    Image {
+                        source: @image-url("icon.png");
+                        width: 28px;
+                        height: 28px;
+                    }
+                    Text {
+                        text: "FreekTweak";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 750;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 4px;
+                    NavButton {
+                        svg: @image-url("icons/activity.svg");
+                        label: "График";
+                        active: root.page == 0;
+                        clicked => { root.navigate(0); }
+                    }
+                    NavButton {
+                        svg: @image-url("icons/web.svg");
+                        label: "Сеть";
+                        active: root.page == 1;
+                        clicked => { root.navigate(1); }
+                    }
+                    NavButton {
+                        svg: @image-url("icons/shield.svg");
+                        label: "Файрвол";
+                        active: root.page == 2;
+                        clicked => { root.navigate(2); }
+                    }
+                    NavButton {
+                        svg: @image-url("icons/lock.svg");
+                        label: "Защита";
+                        active: root.page == 3;
+                        clicked => { root.navigate(3); }
+                    }
+                    NavButton {
+                        svg: @image-url("icons/radar.svg");
+                        label: "Дебаггер";
+                        active: root.page == 4;
+                        clicked => { root.navigate(4); }
+                    }
+                    NavButton {
+                        svg: @image-url("icons/history.svg");
+                        label: "События";
+                        active: root.page == 5;
+                        clicked => { root.navigate(5); }
+                    }
+                }
+
+                NavButton {
+                    width: 60px;
+                    svg: @image-url("icons/settings.svg");
+                    label: "";
+                    active: root.page == 6;
+                    clicked => { root.navigate(6); }
+                }
+            }
+        }
+
+    Rectangle {
+        x: 0;
+        y: 54px;
+        width: parent.width;
+        height: parent.height - 54px;
+        clip: true;
+
+            DashboardPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.page == 0;
+                sub <=> root.graph-sub;
+                range <=> root.graph-range;
+                rx-rate: root.rx-rate;
+                tx-rate: root.tx-rate;
+                rx-total: root.rx-total;
+                tx-total: root.tx-total;
+                graph-scale: root.graph-scale;
+                graph-image: root.graph-image;
+                established: root.established;
+                conn-count: root.conn-count;
+                top-apps: root.top-apps;
+                open-web(pid, name, path) => { root.open_web(pid, name, path); }
+                privacy-apply() => { root.privacy_apply_all(); }
+                hosts-apply() => { root.hosts_apply(); }
+            }
+            ConnectionsPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.page == 1;
+                rows: root.conn_rows;
+                filter <=> root.conn_filter;
+                toggle_conn(key) => { root.toggle_conn(key); }
+                block_app(path) => { root.block_app(path); }
+                unblock_app(path) => { root.unblock_app(path); }
+                block_endpoint(path, remote) => { root.block_endpoint(path, remote); }
+                open_web(pid, name, path) => { root.open_web(pid, name, path); }
+                refresh() => { root.refresh(); }
+            }
+            FirewallPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.page == 2;
+                rows: root.fw_rows;
+                firewall-on: root.firewall_on;
+                filter <=> root.fw_filter;
+                block_app(path) => { root.block_app(path); }
+                unblock_app(path) => { root.unblock_app(path); }
+                toggle_firewall() => { root.toggle_firewall(); }
+                clear_rules() => { root.clear_rules(); }
+                open_web(name, path) => { root.open_web(0, name, path); }
+                refresh() => { root.refresh(); }
+            }
+            ProtectPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.page == 3;
+                privacy_rows: root.privacy_rows;
+                cleaner_rows: root.cleaner_rows;
+                cleaner_status: root.cleaner_status;
+                autorun_rows: root.autorun_rows;
+                updates_state: root.updates_state;
+                defender_state: root.defender_state;
+                defender_installed: root.defender_installed;
+                hosts_state: root.hosts_state;
+                hosts_count: root.hosts_count;
+                hosts_telemetry <=> root.hosts_telemetry;
+                hosts_ads <=> root.hosts_ads;
+                hosts_trackers <=> root.hosts_trackers;
+                hosts_aggressive <=> root.hosts_aggressive;
+                bypass_engine: root.bypass_engine;
+                bypass_detail: root.bypass_detail;
+                bypass_zapret: root.bypass_zapret;
+                bypass_byedpi: root.bypass_byedpi;
+                bypass_proxy: root.bypass_proxy;
+                bypass_running: root.bypass_running;
+                bypass_strategies: root.bypass_strategies;
+                privacy_toggle(id, v) => { root.privacy_toggle(id, v); }
+                privacy_apply_all() => { root.privacy_apply_all(); }
+                cleaner_scan() => { root.cleaner_scan(); }
+                cleaner_fix() => { root.cleaner_fix(); }
+                autorun_set(id, v) => { root.autorun_set(id, v); }
+                autorun_delete(id) => { root.autorun_delete(id); }
+                updates_apply(block) => { root.updates_apply(block); }
+                defender_apply(disable) => { root.defender_apply(disable); }
+                hosts_apply() => { root.hosts_apply(); }
+                hosts_restore() => { root.hosts_restore(); }
+                bypass_install() => { root.bypass_install(); }
+                bypass_open_dir() => { root.bypass_open_dir(); }
+                bypass_stop() => { root.bypass_stop(); }
+                bypass_zapret_start(bat) => { root.bypass_zapret_start(bat); }
+                bypass_byedpi_start(args) => { root.bypass_byedpi_start(args); }
+                bypass_proxy_set(on) => { root.bypass_proxy_set(on); }
+                protect_refresh() => { root.protect_refresh(); }
+            }
+            DebuggerPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.page == 4;
+                packets: root.packet_rows;
+                process_options: root.dbg_processes;
+                running: root.dbg_running;
+                engine: root.dbg_engine;
+                start_capture(idx) => { root.dbg_start(idx); }
+                stop_capture() => { root.dbg_stop(); }
+                clear_packets() => { root.dbg_clear(); }
+            }
+            EventsPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.page == 5;
+                rows: root.event_rows;
+                filter <=> root.event_filter;
+                toggle_mute(path, process) => { root.toggle_mute(path, process); }
+                clear_events() => { root.clear_events(); }
+                open_web(name, path) => { root.open_web(0, name, path); }
+                refresh() => { root.refresh(); }
+            }
+            SettingsPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.page == 6;
+                opt_autostart: root.opt_autostart;
+                opt_start_minimized: root.opt_start_minimized;
+                opt_minimize_to_tray: root.opt_minimize_to_tray;
+                opt_notifications: root.opt_notifications;
+                opt_update_check: root.opt_update_check;
+                opt_geoip_online: root.opt_geoip_online;
+                theme_index: root.theme_index;
+                alert_rows: root.alert_rows;
+                muted_rows: root.muted_rows;
+                update_status: root.update_status;
+                update_available: root.update_available;
+                version_line: root.version_line;
+                set_option(key, v) => { root.set_option(key, v); }
+                alert_toggle(id, v) => { root.alert_toggle(id, v); }
+                test_notification() => { root.test_notification(); }
+                unmute(key) => { root.unmute(key); }
+                add_muted() => { root.add_muted(); }
+                update_check_now() => { root.update_check_now(); }
+                update_install() => { root.update_install(); }
+                create_restore_point() => { root.create_restore_point(); }
+            }
+    }
+
+    if root.web_visible : WebOverlay {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        app_name: root.web_app_name;
+        app_path: root.web_app_path;
+        app_desc: root.web_app_desc;
+        app_publisher: root.web_app_publisher;
+        app_running: root.web_app_running;
+        app_blocked: root.web_app_blocked;
+        app_established: root.web_app_established;
+        app_total_live: root.web_app_total_live;
+        filter: root.web_filter;
+        selected_ip: root.web_selected_ip;
+        nodes: root.web_nodes;
+        sel_ip: root.web_sel_ip;
+        sel_host: root.web_sel_host;
+        sel_sni: root.web_sel_sni;
+        sel_ports: root.web_sel_ports;
+        sel_cc: root.web_sel_cc;
+        sel_state: root.web_sel_state;
+        sel_counts: root.web_sel_counts;
+        sel_bytes: root.web_sel_bytes;
+        sel_blocked: root.web_sel_blocked;
+        close() => { root.web_close(); }
+        refresh() => { root.web_refresh(); }
+        set_filter(f) => { root.web_set_filter(f); }
+        select_node(ip) => { root.web_select_node(ip); }
+        toggle_app_block() => { root.web_toggle_app_block(); }
+        toggle_node_block(ip) => { root.web_toggle_node_block(ip); }
+    }
+
+    if root.confirm_visible : ConfirmOverlay {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        title: root.confirm_title;
+        message: root.confirm_message;
+        confirm-text: root.confirm_button;
+        accept() => { root.confirm_accept(); }
+        cancel() => { root.confirm_cancel(); }
+    }
+}

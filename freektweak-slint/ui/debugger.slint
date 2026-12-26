@@ -1,0 +1,222 @@
+import { ComboBox, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Card, EmptyState, HeroHeader, IconButton, PageTitle, PillButton, StatusPill, UiIcon } from "components.slint";
+import { PacketRow } from "types.slint";
+
+component PacketRowView inherits Rectangle {
+    in property <PacketRow> data;
+    height: 44px;
+
+    Rectangle {
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border-soft.transparentize(35%);
+    }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 9px;
+
+        Rectangle {
+            width: 30px;
+            UiIcon {
+                x: 7px;
+                y: 13px;
+                size: 16px;
+                svg: data.direction == "out" ? @image-url("icons/arrowUp.svg") : @image-url("icons/arrowDown.svg");
+                color: data.direction == "out" ? Theme.up : Theme.accent;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 2;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: data.process != "" ? data.process : "PID " + data.pid;
+                color: Theme.text;
+                font-size: 11px;
+                font-weight: 650;
+                overflow: elide;
+            }
+            Text {
+                text: data.time + " · PID " + data.pid;
+                color: Theme.text-mut;
+                font-size: 9px;
+                overflow: elide;
+            }
+        }
+
+        Rectangle {
+            width: 76px;
+            HorizontalLayout {
+                alignment: center;
+                StatusPill {
+                    text: data.proto;
+                    tone: data.proto == "ERR" ? Theme.danger : (data.proto == "HTTP" || data.proto == "HTTPS" ? Theme.ok : Theme.text-dim);
+                    filled: data.proto == "HTTP" || data.proto == "HTTPS";
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 3;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: data.direction == "out" ? data.dst : data.src;
+                color: Theme.accent-soft;
+                font-size: 10px;
+                overflow: elide;
+            }
+            Text {
+                text: data.info;
+                color: Theme.text-mut;
+                font-size: 9px;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            width: 70px;
+            text: data.size;
+            color: Theme.text-dim;
+            font-size: 10px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+export component DebuggerPage inherits Rectangle {
+    in property <[PacketRow]> packets;
+    in property <[string]> process_options;
+    in property <bool> running;
+    in property <string> engine;
+    callback start_capture(int);
+    callback stop_capture();
+    callback clear_packets();
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+
+        HeroHeader {
+            svg: @image-url("icons/radar.svg");
+            title: "Дебаггер пакетов";
+            hint: "Пассивное наблюдение без изменения или задержки трафика";
+
+            StatusPill {
+                width: 44px;
+                text: root.running ? "REC" : "OFF";
+                tone: root.running ? Theme.danger : Theme.text-dim;
+                filled: root.running;
+            }
+            StatusPill {
+                width: 84px;
+                text: root.engine == "windivert" ? "WinDivert" : "raw socket";
+                tone: Theme.accent;
+            }
+        }
+
+        HorizontalLayout {
+            height: 36px;
+            spacing: 8px;
+            proc-box := ComboBox {
+                horizontal-stretch: 1;
+                height: 34px;
+                model: root.process_options;
+            }
+            PillButton {
+                width: 100px;
+                text: "Старт";
+                primary: true;
+                enabled: !root.running;
+                clicked => { root.start_capture(proc-box.current-index); }
+            }
+            PillButton {
+                width: 100px;
+                text: "Стоп";
+                danger: true;
+                enabled: root.running;
+                clicked => { root.stop_capture(); }
+            }
+            PillButton {
+                width: 104px;
+                text: "Очистить";
+                svg: @image-url("icons/trash.svg");
+                has-icon: true;
+                clicked => { root.clear_packets(); }
+            }
+        }
+
+        Text {
+            text: "HTTP показывает запрос и Host, HTTPS — SNI из ClientHello, UDP:53 — DNS-имя. Захват только наблюдает за трафиком.";
+            color: Theme.text-mut;
+            font-size: 10.5px;
+            overflow: elide;
+        }
+
+        Card {
+            vertical-stretch: 1;
+            clip: true;
+            VerticalLayout {
+                Rectangle {
+                    height: 34px;
+                    background: Theme.bg-elev.transparentize(20%);
+                    HorizontalLayout {
+                        padding-left: 42px;
+                        padding-right: 12px;
+                        spacing: 9px;
+                        Text {
+                            horizontal-stretch: 2;
+                            text: "ПРОЦЕСС";
+                            color: Theme.text-mut;
+                            font-size: 10px;
+                            font-weight: 750;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            width: 76px;
+                            text: "PROTO";
+                            color: Theme.text-mut;
+                            font-size: 10px;
+                            font-weight: 750;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 3;
+                            text: "АДРЕС / ИНФО";
+                            color: Theme.text-mut;
+                            font-size: 10px;
+                            font-weight: 750;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            width: 70px;
+                            text: "РАЗМЕР";
+                            color: Theme.text-mut;
+                            font-size: 10px;
+                            font-weight: 750;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                        }
+                    }
+                }
+                if root.packets.length == 0 : EmptyState {
+                    vertical-stretch: 1;
+                    text: root.running ? "Пакеты ещё не перехвачены" : "Захват остановлен";
+                }
+                if root.packets.length != 0 : ListView {
+                    vertical-stretch: 1;
+                    for packet in root.packets : PacketRowView {
+                        data: packet;
+                    }
+                }
+            }
+        }
+    }
+}

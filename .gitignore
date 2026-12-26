@@ -1,0 +1,67 @@
+# Rust build artifacts (all crates, any depth)
+**/target/
+freektweak-slint/target-rel/
+
+# Dev/test harness artifacts
+_laytest*
+_mock.js
+
+# Downloaded bypass tools (zapret/ByeDPI binaries), but keep repo build scripts
+tools/*
+!tools/build-android.ps1
+!tools/set-version.ps1
+
+# Android build artifacts and local machine state
+freektweak-android/.gradle/
+freektweak-android/build/
+freektweak-android/app/build/
+freektweak-android/dist/
+freektweak-android/.keystore/
+freektweak-android/local.properties
+freektweak-android/.cxx/
+freektweak-android/.cache/
+
+# OS / editor noise
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.log
+*.iml
+.idea/
+
+# Downloaded official libXray artifact (restored by tools/build-android.ps1)
+freektweak-android/app/libs/libXray.aar
+
+# Generated Tauri schemas and local build state
+/src-tauri/gen/schemas/
+/freektweak-mac/src-tauri/gen/schemas/
+/freektweak-iced/target/
+**/.cxx/
+**/.externalNativeBuild/
+*.pdb
+*.tmp
+*.bak
+*.orig
+
+# Local configuration and signing material
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pfx
+*.p12
+key.properties
+
+# Local credentials, editor state and publication output
+!.env.sample
+*.key
+keystore.properties
+.vscode/
+.vs/
+*.user
+*.suo
+*.dmp
+*.code-workspace
+.history/
+/FreekTweak-source*.zip
