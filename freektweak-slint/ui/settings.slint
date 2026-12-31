@@ -95,6 +95,8 @@ export component SettingsPage inherits Rectangle {
     in property <bool> opt_start_minimized;
     in property <bool> opt_minimize_to_tray;
     in property <bool> opt_notifications;
+    in property <bool> opt_quiet_mode;
+    in property <bool> opt_quiet_fullscreen;
     in property <bool> opt_update_check;
     in property <bool> opt_geoip_online;
     in property <int> theme_index;
@@ -147,6 +149,18 @@ export component SettingsPage inherits Rectangle {
                     desc: "Всплывающие окна FreekTweak о новых событиях сети и системы";
                     checked: root.opt_notifications;
                     toggled(v) => { root.set_option("notifications", v); }
+                }
+                ToggleLine {
+                    title: "Режим тишины";
+                    desc: "Скрывать все всплывающие уведомления; после выключения — сводка «Пока вас не было»";
+                    checked: root.opt_quiet_mode;
+                    toggled(v) => { root.set_option("quiet_mode", v); }
+                }
+                ToggleLine {
+                    title: "Тишина в играх";
+                    desc: "Скрывать уведомления в играх, полноэкранном видео и презентациях";
+                    checked: root.opt_quiet_fullscreen;
+                    toggled(v) => { root.set_option("quiet_fullscreen", v); }
                 }
                 HorizontalLayout {
                     padding-left: 10px;

@@ -1270,6 +1270,8 @@ views.settings = async (root) => {
       ${toggle("start_minimized", t("settings.startMin"), t("settings.startMinDesc"), s.start_minimized)}
       ${toggle("minimize_to_tray", t("settings.toTray"), t("settings.toTrayDesc"), s.minimize_to_tray)}
       ${toggle("notifications", t("settings.notify"), t("settings.notifyDesc"), s.notifications)}
+      ${toggle("quiet_mode", t("settings.quietMode"), t("settings.quietModeDesc"), s.quiet_mode)}
+      ${toggle("quiet_fullscreen", t("settings.quietFullscreen"), t("settings.quietFullscreenDesc"), s.quiet_fullscreen)}
       <div class="toolbar" style="margin:6px 0 2px; align-items:center">
         <button class="btn mini" id="notifyTest">${t("settings.notifyTest")}</button>
         <span class="hint" id="notifyTestStatus"></span>
@@ -2588,7 +2590,6 @@ function renderMutedAppsList() {
 }
 
 // ---------- new-connection notifications ----------
-let notifSettings = null;
 async function osNotify(title, body, path = null) {
   return invoke("os_notify", { title, body, path, theme: currentTheme(), muteLabel: t("settings.muteApp") });
 }
@@ -2598,21 +2599,10 @@ function logNotifyFailure(err) {
 }
 
 async function startNotifier() {
-  const refreshSettings = async () => {
-    try { notifSettings = await invoke("settings_get"); } catch {}
-  };
-  await refreshSettings();
-  let tick = 0;
   setInterval(async () => {
-    tick++;
-    if (tick % 8 === 0) await refreshSettings();
-    let events = [];
-    try { events = await invoke("net_events"); } catch { return; }
-    if (!events.length || !notifSettings || !notifSettings.notifications) return;
-    const shown = events.filter(
-      (e) => notifSettings.alerts && notifSettings.alerts[e.kind] && !isMutedEvent(e)
-    );
-    if (!shown.length) return;
+    let popups = [];
+    try { popups = await invoke("notif_poll"); } catch { return; }
+    if (!popups.length) return;
     const describe = (e) => {
       const legacy = e.kind === "new_app" ? "notify.newApp" : e.kind === "new_connection" ? "notify.newConn" : null;
       const titleKey = legacy || "notify." + e.kind;
@@ -2620,20 +2610,28 @@ async function startNotifier() {
       const body = e.detail || (e.remote ? `${e.process} → ${e.remote}` : e.process);
       return { title, body, ev: e };
     };
-    if (shown.length <= 2) {
-      for (const e of shown) {
-        const { title, body } = describe(e);
-        toast(`${title}: ${body}`, "ok", () => openEventWeb(e));
-        osNotify(title, body, e.path || null).catch(logNotifyFailure);
+    for (const p of popups) {
+      if (p.kind === "digest") {
+        const lines = p.apps.map(([name, n]) => `${name} ×${n}`);
+        if (p.system) lines.push(`${t("notify.digestSystem")} ×${p.system}`);
+        const body = lines.join("\n") || String(p.total);
+        toast(`${t("notify.quietDigest")}: ${p.total}`, "ok", () => render("events"));
+        osNotify(t("notify.quietDigest"), body, null).catch(logNotifyFailure);
+      } else if (p.kind === "single") {
+        const { title, body, ev } = describe(p.events[0]);
+        toast(`${title}: ${body}`, "ok", () => openEventWeb(ev));
+        osNotify(title, body, ev.path || null).catch(logNotifyFailure);
+      } else {
+        const shown = p.events;
+        const first = describe(shown[0]);
+        const rest = shown.length - 1;
+        const body = first.body + (rest ? `
+… +${rest}` : "");
+        const firstPathKey = normalizeAppPath(shown[0].path);
+        const sharedPath = shown[0].path && shown.every((e) => normalizeAppPath(e.path) === firstPathKey) ? shown[0].path : null;
+        toast(`${t("notify.batch")}: ${shown.length}`, "ok", () => render("events"));
+        osNotify(t("notify.batch"), body, sharedPath).catch(logNotifyFailure);
       }
-    } else {
-      const first = describe(shown[0]);
-      const rest = shown.length - 1;
-      const body = first.body + (rest ? `\n… +${rest}` : "");
-      const firstPathKey = normalizeAppPath(shown[0].path);
-      const sharedPath = shown[0].path && shown.every((e) => normalizeAppPath(e.path) === firstPathKey) ? shown[0].path : null;
-      toast(`${t("notify.batch")}: ${shown.length}`, "ok", () => render("events"));
-      osNotify(t("notify.batch"), body, sharedPath).catch(logNotifyFailure);
     }
   }, 4000);
 }

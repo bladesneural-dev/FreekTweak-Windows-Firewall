@@ -340,12 +340,14 @@ fn read_conns(pids: &HashMap<u32, (String, String)>) -> Vec<Connection> {
         .into_iter()
         .map(|r| {
             let (process, path) = pids.get(&r.pid).cloned().unwrap_or_else(|| {
-                let n = match r.pid {
-                    0 => "System Idle".to_string(),
-                    4 => "System".to_string(),
-                    _ => format!("PID {}", r.pid),
-                };
-                (n, String::new())
+                match r.pid {
+                    0 => ("System Idle".to_string(), String::new()),
+                    4 => ("System".to_string(), String::new()),
+                    // Snapshot misses processes started mid-refresh — ask the
+                    // process directly before giving up to the PID-label.
+                    _ => super::proclist::resolve_pid(r.pid)
+                        .unwrap_or_else(|| (format!("PID {}", r.pid), String::new())),
+                }
             });
             Connection {
                 pid: r.pid,
@@ -749,12 +751,12 @@ pub fn conn_detail() -> Vec<ProcGroup> {
     // UDP sockets have no remote — they appear as bound ports.
     for u in udps {
         let (process, path) = pids.get(&u.pid).cloned().unwrap_or_else(|| {
-            let n = match u.pid {
-                0 => "System Idle".to_string(),
-                4 => "System".to_string(),
-                _ => format!("PID {}", u.pid),
-            };
-            (n, String::new())
+            match u.pid {
+                0 => ("System Idle".to_string(), String::new()),
+                4 => ("System".to_string(), String::new()),
+                _ => super::proclist::resolve_pid(u.pid)
+                    .unwrap_or_else(|| (format!("PID {}", u.pid), String::new())),
+            }
         });
         let g = group_for(&mut groups, &rules, u.pid, process, path);
         let mut flags = Vec::new();

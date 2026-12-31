@@ -86,6 +86,27 @@ pub fn cached_settings() -> core::settings::Settings {
     cache.settings.clone().unwrap_or_default()
 }
 
+// tray-icon menu items are Rc-based and thread-bound, so the handle lives in
+// a thread-local. Registration happens on the UI thread at startup and the
+// settings callbacks run on the same thread; from any other thread the slot
+// is simply empty and the sync degrades to a no-op.
+thread_local! {
+    static TRAY_QUIET: std::cell::RefCell<Option<tray_icon::menu::CheckMenuItem>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub fn register_tray_quiet(item: tray_icon::menu::CheckMenuItem) {
+    TRAY_QUIET.with(|slot| *slot.borrow_mut() = Some(item));
+}
+
+pub fn sync_tray_quiet() {
+    TRAY_QUIET.with(|slot| {
+        if let Some(item) = slot.borrow().as_ref() {
+            item.set_checked(core::settings::load().quiet_mode);
+        }
+    });
+}
+
 fn save_settings(settings: &core::settings::Settings) {
     core::settings::save(settings);
     invalidate_settings();
@@ -607,66 +628,72 @@ fn show_popup(title: String, body: String, theme: String, path: Option<String>) 
     });
 }
 
+fn event_body(event: &core::stats::NetEvent) -> String {
+    if !event.detail.is_empty() {
+        event.detail.clone()
+    } else if !event.remote.is_empty() {
+        format!("{} → {}", event.process, event.remote)
+    } else {
+        event.process.clone()
+    }
+}
+
 pub fn drain_notifications() {
     let events = core::stats::drain_events();
-    if events.is_empty() {
-        return;
-    }
     let settings = cached_settings();
-    if !settings.notifications {
-        return;
-    }
-    let shown: Vec<core::stats::NetEvent> = events
-        .into_iter()
-        .filter(|event| {
-            settings.alerts.get(&event.kind).copied().unwrap_or(true)
-                && !is_muted(&settings, &event.process, &event.path)
-        })
-        .collect();
-    if shown.is_empty() {
-        return;
-    }
-
-    if shown.len() <= 2 {
-        for event in shown {
-            let body = if !event.detail.is_empty() {
-                event.detail.clone()
-            } else if !event.remote.is_empty() {
-                format!("{} → {}", event.process, event.remote)
-            } else {
-                event.process.clone()
-            };
-            show_popup(
-                notify_title(&event.kind).to_string(),
-                body,
-                settings.theme.clone(),
-                if event.path.is_empty() { None } else { Some(event.path) },
-            );
+    for popup in core::notify::tick(&events, &settings) {
+        match popup {
+            core::notify::Popup::Single(event) => {
+                show_popup(
+                    notify_title(&event.kind).to_string(),
+                    event_body(&event),
+                    settings.theme.clone(),
+                    if event.path.is_empty() { None } else { Some(event.path) },
+                );
+            }
+            core::notify::Popup::Batch(shown) => {
+                let first = &shown[0];
+                let mut body = event_body(first);
+                body.push_str(&format!("
+… +{}", shown.len() - 1));
+                let first_path = norm_path(&first.path);
+                let shared_path = if !first.path.is_empty()
+                    && shown.iter().all(|event| norm_path(&event.path) == first_path)
+                {
+                    Some(first.path.clone())
+                } else {
+                    None
+                };
+                show_popup(
+                    "Новые события".to_string(),
+                    body,
+                    settings.theme.clone(),
+                    shared_path,
+                );
+            }
+            core::notify::Popup::Digest(d) => {
+                let mut lines: Vec<String> = d
+                    .apps
+                    .iter()
+                    .map(|(name, count)| format!("{name} ×{count}"))
+                    .collect();
+                if d.system > 0 {
+                    lines.push(format!("Системные события ×{}", d.system));
+                }
+                let body = if lines.is_empty() {
+                    format!("Событий: {}", d.total)
+                } else {
+                    lines.join("
+")
+                };
+                show_popup(
+                    "Пока вас не было".to_string(),
+                    body,
+                    settings.theme.clone(),
+                    None,
+                );
+            }
         }
-    } else {
-        let first = &shown[0];
-        let mut body = if !first.detail.is_empty() {
-            first.detail.clone()
-        } else if !first.remote.is_empty() {
-            format!("{} → {}", first.process, first.remote)
-        } else {
-            first.process.clone()
-        };
-        body.push_str(&format!("\n… +{}", shown.len() - 1));
-        let first_path = norm_path(&first.path);
-        let shared_path = if !first.path.is_empty()
-            && shown.iter().all(|event| norm_path(&event.path) == first_path)
-        {
-            Some(first.path.clone())
-        } else {
-            None
-        };
-        show_popup(
-            "Новые события".to_string(),
-            body,
-            settings.theme.clone(),
-            shared_path,
-        );
     }
 }
 
@@ -1158,6 +1185,8 @@ pub fn perform_set_option(key: String, value: bool) {
         "start_minimized" => settings.start_minimized = value,
         "minimize_to_tray" => settings.minimize_to_tray = value,
         "notifications" => settings.notifications = value,
+        "quiet_mode" => settings.quiet_mode = value,
+        "quiet_fullscreen" => settings.quiet_fullscreen = value,
         "update_check" => settings.update_check = value,
         "geoip_online" => settings.geoip_online = value,
         "theme:obsidian" => settings.theme = "obsidian".to_string(),
@@ -1166,6 +1195,7 @@ pub fn perform_set_option(key: String, value: bool) {
         _ => return,
     }
     save_settings(&settings);
+    sync_tray_quiet();
 }
 
 pub fn perform_alert_toggle(id: String, on: bool) {
@@ -1391,6 +1421,8 @@ pub fn refresh_settings_async(weak: slint::Weak<AppWindow>) {
                 ui.set_opt_start_minimized(settings.start_minimized);
                 ui.set_opt_minimize_to_tray(settings.minimize_to_tray);
                 ui.set_opt_notifications(settings.notifications);
+                ui.set_opt_quiet_mode(settings.quiet_mode);
+                ui.set_opt_quiet_fullscreen(settings.quiet_fullscreen);
                 ui.set_opt_update_check(settings.update_check);
                 ui.set_opt_geoip_online(settings.geoip_online);
                 ui.set_theme_index(match settings.theme.as_str() {

@@ -64,3 +64,41 @@ pub fn pid_map() -> HashMap<u32, (String, String)> {
 pub fn pid_map() -> HashMap<u32, (String, String)> {
     HashMap::new()
 }
+
+/// One-off lookup for a pid the snapshot missed — typically a process that
+/// started after the snapshot was taken. Returns (image name, exe path).
+#[cfg(windows)]
+pub fn resolve_pid(pid: u32) -> Option<(String, String)> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::*;
+
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+        CloseHandle(h);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        let name = path
+            .rsplit('\\')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        if name.is_empty() {
+            None
+        } else {
+            Some((name, path))
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn resolve_pid(_pid: u32) -> Option<(String, String)> {
+    None
+}

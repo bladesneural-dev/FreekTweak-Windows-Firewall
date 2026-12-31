@@ -25,6 +25,14 @@ pub struct Settings {
     /// default — it is a third party seeing every address you talk to.
     #[serde(default)]
     pub geoip_online: bool,
+    /// Master quiet mode: no popup notifications at all while enabled.
+    /// Suppressed events are aggregated into a "while you were away" digest.
+    #[serde(default)]
+    pub quiet_mode: bool,
+    /// Auto-quiet while a fullscreen app (game, video, presentation) or the
+    /// Windows own quiet hours are active.
+    #[serde(default = "default_true")]
+    pub quiet_fullscreen: bool,
     /// Visual theme used by native desktop clients.
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -54,12 +62,18 @@ impl Default for Settings {
             notifications: true,
             update_check: true,
             geoip_online: false,
+            quiet_mode: false,
+            quiet_fullscreen: true,
             theme: default_theme(),
             language: default_language(),
             muted_apps: Vec::new(),
             alerts,
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_theme() -> String {

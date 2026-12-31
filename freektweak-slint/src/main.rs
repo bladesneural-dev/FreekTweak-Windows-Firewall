@@ -54,14 +54,25 @@ fn setup_tray(ui: &AppWindow) -> Option<tray_icon::TrayIcon> {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
+    use tray_icon::menu::CheckMenuItem;
+
     let menu = Menu::new();
     let open_item = MenuItem::new("Открыть FreekTweak", true, None);
+    let quiet_item = CheckMenuItem::new(
+        "Режим тишины",
+        true,
+        core::settings::load().quiet_mode,
+        None,
+    );
     let quit_item = MenuItem::new("Выход", true, None);
     let open_id = open_item.id().clone();
+    let quiet_id = quiet_item.id().clone();
     let quit_id = quit_item.id().clone();
     menu.append(&open_item).ok()?;
+    menu.append(&quiet_item).ok()?;
     menu.append(&PredefinedMenuItem::separator()).ok()?;
     menu.append(&quit_item).ok()?;
+    crate::bridge::register_tray_quiet(quiet_item);
 
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
@@ -78,6 +89,11 @@ fn setup_tray(ui: &AppWindow) -> Option<tray_icon::TrayIcon> {
             let _ = weak.upgrade_in_event_loop(|ui| {
                 let _ = ui.window().show();
             });
+        } else if *event.id() == quiet_id {
+            let mut st = core::settings::load();
+            st.quiet_mode = !st.quiet_mode;
+            core::settings::save(&st);
+            crate::bridge::sync_tray_quiet();
         } else if *event.id() == quit_id {
             let _ = slint::quit_event_loop();
         }

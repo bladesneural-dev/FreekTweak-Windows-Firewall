@@ -9,6 +9,7 @@ use core::hosts::Categories;
 use core::monitor::Connection;
 use core::{Tweak, TweakState};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use tauri::Emitter;
 
 // ---------- Privacy / telemetry ----------
@@ -163,6 +164,59 @@ fn conn_detail() -> Vec<core::stats::ProcGroup> {
     core::stats::conn_detail()
 }
 
+// ---------- Notification policy engine (quiet mode, digest, batching) ----------
+
+/// Display-ready popup descriptor produced by the shared core engine.
+/// `kind` is "single" | "batch" | "digest"; digest fields are zero/empty
+/// for event popups and `events` is empty for digests.
+#[derive(serde::Serialize)]
+struct NotifOut {
+    kind: &'static str,
+    events: Vec<core::stats::NetEvent>,
+    total: u32,
+    apps: Vec<(String, u32)>,
+    system: u32,
+    quiet_secs: u64,
+}
+
+/// One notification tick: drains pending events, runs them through the shared
+/// policy engine (mute, alert toggles, quiet mode, fullscreen suppression,
+/// batching, "while you were away" digest) and returns what to display.
+#[tauri::command]
+fn notif_poll() -> Vec<NotifOut> {
+    let events = core::stats::drain_events();
+    let settings = core::settings::load();
+    core::notify::tick(&events, &settings)
+        .into_iter()
+        .map(|p| match p {
+            core::notify::Popup::Single(ev) => NotifOut {
+                kind: "single",
+                events: vec![ev],
+                total: 0,
+                apps: Vec::new(),
+                system: 0,
+                quiet_secs: 0,
+            },
+            core::notify::Popup::Batch(evs) => NotifOut {
+                kind: "batch",
+                events: evs,
+                total: 0,
+                apps: Vec::new(),
+                system: 0,
+                quiet_secs: 0,
+            },
+            core::notify::Popup::Digest(d) => NotifOut {
+                kind: "digest",
+                events: Vec::new(),
+                total: d.total,
+                apps: d.apps,
+                system: d.system,
+                quiet_secs: d.quiet_secs,
+            },
+        })
+        .collect()
+}
+
 #[tauri::command]
 async fn os_notify(
     app: tauri::AppHandle,
@@ -242,6 +296,7 @@ fn mute_import(entries: Vec<String>) -> usize {
 fn settings_set(settings: core::settings::Settings) -> Result<(), String> {
     core::settings::set_autostart(settings.autostart)?;
     core::settings::save(&settings);
+    sync_tray_quiet();
     Ok(())
 }
 
@@ -458,6 +513,16 @@ fn app_info() -> (String, u64) {
 /// even if "minimize to tray" is enabled.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
+/// Handle to the tray quiet-mode checkbox — the Settings page flips it too,
+/// so both directions stay in sync no matter where the toggle happened.
+static QUIET_ITEM: OnceLock<tauri::menu::CheckMenuItem<tauri::Wry>> = OnceLock::new();
+
+fn sync_tray_quiet() {
+    if let Some(item) = QUIET_ITEM.get() {
+        let _ = item.set_checked(core::settings::load().quiet_mode);
+    }
+}
+
 fn main() {
     // Hidden SYSTEM-helper mode (scheduled-task writes) — must run before the
     // single-instance lock, since it is a separate short-lived process.
@@ -483,13 +548,23 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
-            use tauri::menu::{Menu, MenuItem};
+            use tauri::menu::{CheckMenuItem, Menu, MenuItem};
             use tauri::tray::TrayIconBuilder;
             use tauri::Manager;
 
             let show = MenuItem::with_id(app, "show", "Открыть FreekTweak", true, None::<&str>)?;
+            let quiet = CheckMenuItem::with_id(
+                app,
+                "quiet",
+                "Режим тишины",
+                true,
+                core::settings::load().quiet_mode,
+                None::<&str>,
+            )?;
             let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &quiet, &quit])?;
+            let quiet_item = quiet.clone();
+            let _ = QUIET_ITEM.set(quiet);
 
             let _tray = TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
@@ -497,7 +572,13 @@ fn main() {
                 .menu(&menu)
                 // Left click opens the app; the menu stays on right click.
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id.as_ref() {
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "quiet" => {
+                        let mut st = core::settings::load();
+                        st.quiet_mode = !st.quiet_mode;
+                        core::settings::save(&st);
+                        let _ = quiet_item.set_checked(st.quiet_mode);
+                    }
                     "show" => {
                         if let Some(w) = app.get_webview_window("main") {
                             let _ = w.show();
@@ -573,6 +654,7 @@ fn main() {
             app_stats,
             app_history,
             net_events,
+            notif_poll,
             conn_detail,
             os_notify,
             proc_web,

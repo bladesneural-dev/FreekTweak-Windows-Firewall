@@ -114,6 +114,8 @@ export component AppWindow inherits Window {
     in property <bool> opt_start_minimized;
     in property <bool> opt_minimize_to_tray;
     in property <bool> opt_notifications;
+    in property <bool> opt_quiet_mode;
+    in property <bool> opt_quiet_fullscreen;
     in property <bool> opt_update_check;
     in property <bool> opt_geoip_online;
     in property <int> theme_index;
@@ -394,6 +396,8 @@ export component AppWindow inherits Window {
                 opt_start_minimized: root.opt_start_minimized;
                 opt_minimize_to_tray: root.opt_minimize_to_tray;
                 opt_notifications: root.opt_notifications;
+                opt_quiet_mode: root.opt_quiet_mode;
+                opt_quiet_fullscreen: root.opt_quiet_fullscreen;
                 opt_update_check: root.opt_update_check;
                 opt_geoip_online: root.opt_geoip_online;
                 theme_index: root.theme_index;
