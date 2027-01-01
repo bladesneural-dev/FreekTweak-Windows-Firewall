@@ -1446,6 +1446,10 @@ views.monitor = async (root) => {
       ? `<div class="host" title="${esc(c.host)}">${esc(c.host)}</div>`
       : "";
     const svc = c.service ? `<span class="tag svc">${esc(c.service)}</span>` : "";
+    const clsKeys = { telemetry: "tel.connBadge", ads: "tel.adsBadge", trackers: "tel.trackersBadge", aggressive: "tel.aggrBadge" };
+    const clsBadge = c.cls && clsKeys[c.cls]
+      ? `<span class="tag tel" title="${esc(c.host || c.remote)}">${t(clsKeys[c.cls])}</span>`
+      : "";
     const rip = c.remote ? c.remote.split(":")[0] : "";
     const ccBadge = c.remote ? flagBadge(c.remote, false, c.cc) : "";
     return `<tr class="${rip ? "ev-click" : ""}" data-mg="${gIdx}" data-ip="${esc(rip)}">
@@ -1454,7 +1458,7 @@ views.monitor = async (root) => {
       <td><span class="pill ${stateCls(c.state)}">${c.state}</span></td>
       <td class="mono">${esc(c.local)}</td>
       <td class="mono"><span class="ep-cell">${ccBadge}<span>${esc(c.remote || "—")}</span></span>${hostLine}</td>
-      <td>${svc}${flags}</td>
+      <td>${svc}${clsBadge}${flags}</td>
     </tr>`;
   };
 
@@ -1478,6 +1482,7 @@ views.monitor = async (root) => {
                 c.remote.toLowerCase().includes(needle) ||
                 c.host.toLowerCase().includes(needle) ||
                 c.local.toLowerCase().includes(needle) ||
+                (c.cls && c.cls.includes(needle)) ||
                 (c.cc && (c.cc.toLowerCase().includes(needle) || countryName(c.cc, LANG).toLowerCase().includes(needle)))
             )
         )
@@ -1493,8 +1498,14 @@ views.monitor = async (root) => {
         const gkey = `${g.pid}|${g.name}`;
         const open = monExpanded.has(gkey) || (!monTouched && g.established > 0);
         const ccs = [...new Set(g.conns.map((c) => c.cc).filter((x) => x && x !== "LAN"))].slice(0, 4);
+        const kindBadge =
+          g.kind === "pure" ? `<span class="tag telproc" title="${t("hosts.procsPure")}">${t("tel.procTel")}</span>`
+          : g.kind === "mixed" ? `<span class="tag mixedproc" title="${t("hosts.procsMixed")}">${t("hosts.procsMixed")}</span>`
+          : "";
         const marks =
           (ccs.length ? `<span class="proc-flags">${ccs.map((cc) => flagSvg(cc, LANG, false)).join("")}</span>` : "") +
+          kindBadge +
+          (g.tel ? `<span class="tag tel" title="${t("tel.procTel")}">${g.tel}</span>` : "") +
           (g.block_out ? `<span class="tag block">${t("mon.blocked")}</span>` : "") +
           (g.listening ? `<span class="tag lis">${g.listening}</span>` : "") +
           (g.established ? `<span class="tag est">${g.established}</span>` : "") +
@@ -1901,6 +1912,16 @@ views.hosts = async (root) => {
         </div>
       </div>
     </div>
+    <div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div>
+          <h4 style="margin:0">${t("hosts.procs")}</h4>
+          <p class="hint" style="margin:6px 0 0;max-width:640px">${t("hosts.procsDesc")}</p>
+        </div>
+        <button class="btn primary" id="blockAllPure">${ico("ban")}<span>${t("hosts.procsBlockAllPure")}</span></button>
+      </div>
+      <div id="telprocsBody" style="margin-top:12px"><p class="hint">…</p></div>
+    </div>
   `;
 
   const map = { "c-tel": "telemetry", "c-ads": "ads", "c-tr": "trackers" };
@@ -1926,6 +1947,65 @@ views.hosts = async (root) => {
     toast(t("toast.reverted"));
     views.hosts(root);
   };
+
+  // ---- telemetry process panel -------------------------------------------
+  const telBody = root.querySelector("#telprocsBody");
+  const renderTelProcs = async () => {
+    const procs = await invoke("telemetry_procs").catch(() => []);
+    if (!procs.length) {
+      telBody.innerHTML = `<p class="hint">${t("hosts.procsNone")}</p>`;
+      return;
+    }
+    telBody.innerHTML = procs
+      .map((p, i) => {
+        const kindTag = `<span class="tag ${p.kind === "pure" ? "telproc" : "mixedproc"}">${t(p.kind === "pure" ? "hosts.procsPure" : "hosts.procsMixed")}</span>`;
+        const runTag = p.running
+          ? `<span class="tag est">${t("hosts.procsRunning")}${p.instances > 1 ? " ×" + p.instances : ""}</span>`
+          : `<span class="tag">${t("hosts.procsStopped")}</span>`;
+        const btn = p.block_out
+          ? `<button class="btn sm" data-tpu="${i}">${ico("check")}<span>${t("hosts.procsUnblock")}</span></button>`
+          : `<button class="btn danger sm" data-tpb="${i}">${ico("ban")}<span>${t("hosts.procsBlock")}</span></button>`;
+        return `<div class="telproc-row">
+          ${iconTag(p.path, p.name)}
+          <div class="telproc-id">
+            <div>${esc(p.name)} ${kindTag} ${runTag}</div>
+            <div class="mono" title="${esc(p.path)}">${esc(p.path)}</div>
+          </div>
+          ${p.block_out ? `<span class="tag block">${t("hosts.procsBlocked")}</span>` : ""}
+          ${btn}
+        </div>`;
+      })
+      .join("");
+    fillIcons(telBody);
+    telBody.querySelectorAll("[data-tpb]").forEach((b) => {
+      b.onclick = async () => {
+        const p = procs[+b.dataset.tpb];
+        await call("firewall_block", { path: p.path, direction: "out" });
+        toast(t("toast.applied"));
+        renderTelProcs();
+      };
+    });
+    telBody.querySelectorAll("[data-tpu]").forEach((b) => {
+      b.onclick = async () => {
+        const p = procs[+b.dataset.tpu];
+        await call("firewall_unblock", { path: p.path, direction: "out" });
+        toast(t("toast.applied"));
+        renderTelProcs();
+      };
+    });
+    return procs;
+  };
+  root.querySelector("#blockAllPure").onclick = async () => {
+    const procs = await invoke("telemetry_procs").catch(() => []);
+    const targets = procs.filter((p) => p.kind === "pure" && !p.block_out);
+    for (const p of targets) {
+      await call("firewall_block", { path: p.path, direction: "out" });
+    }
+    toast(t("toast.applied"));
+    renderTelProcs();
+  };
+  renderTelProcs();
+
   render2();
 };
 

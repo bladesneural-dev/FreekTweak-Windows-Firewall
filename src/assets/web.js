@@ -433,6 +433,8 @@ export async function openWeb(sel = {}) {
         const dotCls = n.blocked ? "blk" : n.state === "ESTABLISHED" ? "est" : n.live_count > 0 ? "lis" : "hist";
         const hostText = n.host || n.sni[0] || countryName(n.cc, lang) || "";
         const portText = n.services[0] || (n.ports[0] ? `:${n.ports[0]}` : "");
+        const clsKeys = { telemetry: "tel.connBadge", ads: "tel.adsBadge", trackers: "tel.trackersBadge", aggressive: "tel.aggrBadge" };
+        const clsTag = n.cls && clsKeys[n.cls] ? `<span class="tag tel">${t(clsKeys[n.cls])}</span>` : "";
         return `
           <div class="web-row ${active ? "on" : ""} ${n.blocked ? "is-blk" : ""}" data-ep="${esc(n.ip)}">
             <span class="web-dot ${dotCls}"></span>
@@ -441,6 +443,7 @@ export async function openWeb(sel = {}) {
               <div class="web-row-ip mono">${esc(n.ip)}${portText ? `<span class="web-row-port">${esc(portText)}</span>` : ""}</div>
               ${hostText ? `<div class="web-row-host" title="${esc(hostText)}">${esc(hostText)}</div>` : ""}
             </div>
+            ${clsTag}
             ${n.live_count > 0 ? `<span class="tag est">${n.live_count}</span>` : ""}
             <button class="icon-btn xs ${n.blocked ? "is-blk" : "danger-ico"}" data-epblk="${esc(n.ip)}" title="${n.blocked ? t("action.unblock") : t("web.blockEp")}" ${data.path ? "" : "disabled"}>
               ${ico(n.blocked ? "shieldCheck" : "ban")}

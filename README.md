@@ -7,7 +7,7 @@
 **Файрвол, монитор сети и приватность для Windows**<br>
 с экспериментальными клиентами для macOS и Android
 
-[![Версия](https://img.shields.io/static/v1?label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&message=1.0.3&color=41e0a0)](../../releases)
+[![Версия](https://img.shields.io/static/v1?label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&message=1.0.5&color=41e0a0)](../../releases)
 [![Платформа](https://img.shields.io/static/v1?label=%D0%BF%D0%BB%D0%B0%D1%82%D1%84%D0%BE%D1%80%D0%BC%D0%B0&message=Windows%2010%2F11%20x64&color=22d3ee)](#платформы)
 [![Стек](https://img.shields.io/static/v1?label=%D1%81%D1%82%D0%B5%D0%BA&message=Rust%20%C2%B7%20Tauri%202%20%C2%B7%20Slint&color=5b8cff)](#сборка)
 [![Интерфейс](https://img.shields.io/static/v1?label=%D0%B8%D0%BD%D1%82%D0%B5%D1%80%D1%84%D0%B5%D0%B9%D1%81&message=RU%20%2B%20EN&color=8b5cf6)](#)
@@ -26,7 +26,7 @@
 | [`freektweak-slint/`](freektweak-slint/README.md) | Windows 10/11 x64 | **Нативный клиент без WebView** — Rust + Slint на общем ядре `freektweak-core`: все разделы, трей, уведомления |
 | [`freektweak-iced/`](freektweak-iced/README.md) | Windows | Экспериментальный монитор только для просмотра на Iced: без прав администратора, не меняет систему |
 | [`freektweak-mac/`](freektweak-mac/README.md) | macOS 12+ | Отдельный Tauri-порт: мониторинг, правила pf, hosts, приватность, журнал |
-| [`freektweak-android/`](freektweak-android/README.md) | Android 10+ | Разработка приостановлена. Нативный Java/NDK-клиент на `VpnService` |
+| [`freektweak-android/`](freektweak-android/README.md) | Android 10+ | Нативный Kotlin/NDK-клиент на `VpnService` **без root**: файрвол по приложениям, сниффер соединений, аудит приватности установленных приложений |
 
 <sub>Android-документы: [Xray notices](freektweak-android/XRAY_NOTICES.md) · [SOCKS5 attribution](freektweak-android/SOCKS5_ATTRIBUTION.md)</sub>
 
@@ -42,14 +42,15 @@
 | Раздел | Что умеет |
 |---|---|
 | **График** | Живой RX/TX-график трафика с масштабами, статистикой и переходом к соединениям приложения |
-| **Монитор** | Процессы, PID, TCP/UDP, состояния, адреса и порты, reverse-DNS, флаги стран, поиск и фильтры |
+| **Монитор** | Процессы, PID, TCP/UDP, состояния, адреса и порты, точные домены (DNS-кэш + reverse-DNS + SNI), метки телеметрии, флаги стран, поиск и фильтры |
+| **Антителеметрия** | Точные домены соединений вместо CDN-имён; пометка эндпоинтов телеметрии/рекламы/трекеров в мониторе и паутине; панель «Телеметрия процессами» в Hosts — блокировка CompatTelRunner, DeviceCensus, WebView и подобных в один клик |
 | **Файрвол и паутина** | Правила Windows Firewall для программ и адресов + интерактивный граф «приложение ↔ удалённые адреса» с SNI/DNS-деталями |
 | **События** | Журнал новых соединений, блокировок и системных событий; записи ведутся даже для приложений из исключений уведомлений |
 | **Приватность и очистка** | Обратимые переключатели приватности Windows, поиск проблемных записей реестра с резервной копией |
 | **Защитник Windows** | Полное отключение/включение — политики, realtime-параметры и службы WinDefend (подробности ниже) |
 | **Автозапуск** | Запуск FreekTweak при входе без окна UAC + менеджер сторонних записей Run/RunOnce и папок автозагрузки |
 | **Hosts и наблюдение** | Hosts-правила и блок-листы с восстановлением; журналирование изменений DNS, прокси, файрвола, планировщика |
-| **Дополнительные модули** | Опциональные внешние компоненты (zapret/ByeDPI), не входят в базовый установщик |
+| **Обход блокировок** | zapret (включая 2.x с lua-движком) и ByeDPI: установка в один клик, скрытый запуск без окон консоли, контроль повреждений антивирусом (подробности ниже) |
 
 ### Про Защитника Windows — честно
 
@@ -140,3 +141,9 @@ build.bat android
 **Требования Windows-сборки:** MSVC Build Tools, Windows SDK, Rust stable и Tauri 2 CLI — `build.bat` при необходимости устанавливает rustup/CLI сам. Node.js не нужен. Для Android дополнительно JDK, Android SDK и NDK; для macOS — Xcode Command Line Tools.
 
 Необязательный аргумент `X.Y.Z` у `build.bat` синхронизирует версию в Windows-, macOS- и Android-конфигурациях перед сборкой: `build.bat windows X.Y.Z`.
+
+## Релизный цикл
+
+- Версия хранится в `src-tauri/tauri.conf.json` (+ macOS-конфиг и `freektweak-android/version.properties`) и синхронизируется скриптом `tools/set-version.ps1`.
+- GitHub Actions (`.github/workflows/build.yml`) собирает NSIS-установщик при пуше в `main`, ветку вида `X.Y.Z` (например `1.0.5`) или тег `v*`; артефакты доступны в разделе Actions.
+- Пуш тега `vX.Y.Z` дополнительно публикует GitHub Release с установщиком и бинарём автоматически.

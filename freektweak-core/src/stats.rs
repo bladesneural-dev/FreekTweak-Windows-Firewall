@@ -575,6 +575,9 @@ pub struct ConnRow {
     pub service: String,    // well-known service name for the remote port
     pub cc: String,         // ISO-3166 alpha-2 country code or "LAN"
     pub flags: Vec<String>, // "lan" | "loopback" | "dns" | "bcast" | "port"
+    /// Domain blocklist category of the remote host: "telemetry" | "ads" |
+    /// "trackers" | "aggressive", or "" when clean/unknown.
+    pub cls: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -586,6 +589,10 @@ pub struct ProcGroup {
     pub listening: u32,
     pub block_out: bool, // FreekTweak outbound block on this exe
     pub block_in: bool,
+    /// Telemetry classification of the process itself: "pure" | "mixed" | "".
+    pub kind: String,
+    /// Live connections to telemetry/ads/tracker endpoints.
+    pub tel: u32,
     pub conns: Vec<ConnRow>,
 }
 
@@ -684,6 +691,13 @@ pub fn conn_detail() -> Vec<ProcGroup> {
                 })
                 .map(|r| (r.block_out, r.block_in))
                 .unwrap_or((false, false));
+            let kind = super::telemetry::proc_kind(&name)
+                .map(|k| match k {
+                    super::telemetry::ProcKind::Pure => "pure",
+                    super::telemetry::ProcKind::Mixed => "mixed",
+                })
+                .unwrap_or("")
+                .to_string();
             ProcGroup {
                 pid,
                 name,
@@ -692,6 +706,8 @@ pub fn conn_detail() -> Vec<ProcGroup> {
                 listening: 0,
                 block_out: bo,
                 block_in: bi,
+                kind,
+                tel: 0,
                 conns: Vec::new(),
             }
         })
@@ -715,7 +731,11 @@ pub fn conn_detail() -> Vec<ProcGroup> {
         let host = if rip.is_empty() || flags.contains(&"loopback".to_string()) {
             None
         } else {
-            super::rdns::lookup(&rip)
+            // Forward-confirmed name from the DNS client cache beats PTR:
+            // CDN endpoints reverse-resolve to CDN names, not the real one.
+            // The PTR lookup still runs — it populates the fallback cache.
+            let ptr = super::rdns::lookup(&rip);
+            super::dnscache::lookup(&rip).or(ptr)
         };
         let state = c.state.clone();
         let g = group_for(
@@ -731,6 +751,11 @@ pub fn conn_detail() -> Vec<ProcGroup> {
         if state == "LISTENING" {
             g.listening += 1;
         }
+        let host = host.unwrap_or_default();
+        let cls = super::telemetry::domain_class(&host).unwrap_or("").to_string();
+        if !cls.is_empty() {
+            g.tel += 1;
+        }
         g.conns.push(ConnRow {
             proto: c.proto.clone(),
             direction: direction.to_string(),
@@ -741,10 +766,11 @@ pub fn conn_detail() -> Vec<ProcGroup> {
             } else {
                 c.remote.clone()
             },
-            host: host.unwrap_or_default(),
+            host,
             service: service_name(rport).to_string(),
             cc: String::new(),
             flags,
+            cls,
         });
     }
 
@@ -773,6 +799,7 @@ pub fn conn_detail() -> Vec<ProcGroup> {
             service: service_name(u.local_port).to_string(),
             cc: String::new(),
             flags,
+            cls: String::new(),
         });
         g.listening += 1;
     }
@@ -840,6 +867,8 @@ pub struct WebNode {
     pub bytes: u64,
     pub last_ts: u64,
     pub blocked: bool,
+    /// Domain blocklist category: "telemetry" | "ads" | "trackers" | "" .
+    pub cls: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -988,6 +1017,7 @@ pub fn proc_web(pid: Option<u32>, name: Option<String>, path: Option<String>) ->
             bytes: 0,
             last_ts: 0,
             blocked: blocked_set.contains(ip),
+            cls: String::new(),
         });
         Some(())
     };
@@ -1072,7 +1102,8 @@ pub fn proc_web(pid: Option<u32>, name: Option<String>, path: Option<String>) ->
                 push_uniq(&mut n.services, svc.to_string(), 6);
             }
             if n.host.is_empty() {
-                if let Some(h) = super::rdns::lookup(&rip) {
+                let ptr = super::rdns::lookup(&rip);
+                if let Some(h) = super::dnscache::lookup(&rip).or(ptr) {
                     n.host = h;
                 }
             }
@@ -1168,7 +1199,8 @@ pub fn proc_web(pid: Option<u32>, name: Option<String>, path: Option<String>) ->
                 n.state = "BLOCKED".to_string();
             }
             if n.host.is_empty() {
-                if let Some(h) = super::rdns::lookup(bip) {
+                let ptr = super::rdns::lookup(bip);
+                if let Some(h) = super::dnscache::lookup(bip).or(ptr) {
                     n.host = h;
                 }
             }
@@ -1206,7 +1238,8 @@ pub fn proc_web(pid: Option<u32>, name: Option<String>, path: Option<String>) ->
                 n.cc = cc.clone();
             }
             if n.host.is_empty() {
-                if let Some(h) = super::rdns::lookup(&n.ip) {
+                let ptr = super::rdns::lookup(&n.ip);
+                if let Some(h) = super::dnscache::lookup(&n.ip).or(ptr) {
                     n.host = h;
                 }
             }
@@ -1216,6 +1249,15 @@ pub fn proc_web(pid: Option<u32>, name: Option<String>, path: Option<String>) ->
             n
         })
         .collect();
+
+    for n in &mut nodes {
+        let probe = if !n.host.is_empty() {
+            n.host.clone()
+        } else {
+            n.sni.first().cloned().unwrap_or_default()
+        };
+        n.cls = super::telemetry::domain_class(&probe).unwrap_or("").to_string();
+    }
 
     nodes.sort_by(|a, b| {
         let rank = |n: &WebNode| {

@@ -477,6 +477,15 @@ fn main() -> Result<(), slint::PlatformError> {
 
     {
         let weak = ui.as_weak();
+        ui.on_telproc_block_all(move || {
+            if let Some(ui) = weak.upgrade() {
+                bridge::perform_telproc_block_all(ui.as_weak());
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
         ui.on_bypass_install(move || {
             if let Some(ui) = weak.upgrade() {
                 bridge::perform_bypass_install(ui.as_weak());

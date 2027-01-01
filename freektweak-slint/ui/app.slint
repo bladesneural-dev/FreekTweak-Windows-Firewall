@@ -7,8 +7,8 @@ import { ProtectPage } from "protect.slint";
 import { DebuggerPage } from "debugger.slint";
 import { SettingsPage } from "settings.slint";
 import { WebOverlay } from "web.slint";
-import { AutorunRow, CleanerRow, ConnRow, EventRow, FirewallRow, MutedRow, PacketRow, TopAppRow, TrafficSample, TweakRow, WebNodeItem } from "types.slint";
-export { AutorunRow, CleanerRow, ConnRow, EventRow, FirewallRow, MutedRow, PacketRow, TopAppRow, TrafficSample, TweakRow, WebNodeItem, Theme }
+import { AutorunRow, CleanerRow, ConnRow, EventRow, FirewallRow, MutedRow, PacketRow, TelProcRow, TopAppRow, TrafficSample, TweakRow, WebNodeItem } from "types.slint";
+export { AutorunRow, CleanerRow, ConnRow, EventRow, FirewallRow, MutedRow, PacketRow, TelProcRow, TopAppRow, TrafficSample, TweakRow, WebNodeItem, Theme }
 
 export component AppWindow inherits Window {
     title: "FreekTweak";
@@ -58,6 +58,7 @@ export component AppWindow inherits Window {
 
     // protect
     in property <[TweakRow]> privacy_rows;
+    in property <[TelProcRow]> telproc_rows;
     in property <[CleanerRow]> cleaner_rows;
     in property <string> cleaner_status: "";
     in property <[AutorunRow]> autorun_rows;
@@ -154,6 +155,7 @@ export component AppWindow inherits Window {
     callback defender_apply(bool);
     callback hosts_apply();
     callback hosts_restore();
+    callback telproc_block_all();
     callback bypass_install();
     callback bypass_open_dir();
     callback bypass_stop();
@@ -328,6 +330,7 @@ export component AppWindow inherits Window {
                 height: parent.height;
                 visible: root.page == 3;
                 privacy_rows: root.privacy_rows;
+                telproc_rows: root.telproc_rows;
                 cleaner_rows: root.cleaner_rows;
                 cleaner_status: root.cleaner_status;
                 autorun_rows: root.autorun_rows;
@@ -357,6 +360,7 @@ export component AppWindow inherits Window {
                 defender_apply(disable) => { root.defender_apply(disable); }
                 hosts_apply() => { root.hosts_apply(); }
                 hosts_restore() => { root.hosts_restore(); }
+                telproc_block_all() => { root.telproc_block_all(); }
                 bypass_install() => { root.bypass_install(); }
                 bypass_open_dir() => { root.bypass_open_dir(); }
                 bypass_stop() => { root.bypass_stop(); }
@@ -364,6 +368,8 @@ export component AppWindow inherits Window {
                 bypass_byedpi_start(args) => { root.bypass_byedpi_start(args); }
                 bypass_proxy_set(on) => { root.bypass_proxy_set(on); }
                 protect_refresh() => { root.protect_refresh(); }
+                block_app(path) => { root.block_app(path); }
+                unblock_app(path) => { root.unblock_app(path); }
             }
             DebuggerPage {
                 width: parent.width;

@@ -1435,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "freektweak-core"
-version = "1.0.2"
+version = "1.0.5"
 dependencies = [
  "libloading 0.8.9",
  "serde",
@@ -1447,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "freektweak-slint"
-version = "0.1.0"
+version = "1.0.5"
 dependencies = [
  "chrono",
  "embed-resource",

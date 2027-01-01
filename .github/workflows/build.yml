@@ -2,7 +2,9 @@ name: Build FreekTweak
 
 on:
   push:
-    branches: [main, master]
+    # Version branches (1.0.5-style) build the installer the same as main,
+    # so a release branch carries its binaries without extra triggers.
+    branches: [main, master, '*.*.*']
     tags: ["v*"]
   workflow_dispatch:
 

@@ -1,7 +1,7 @@
 import { ComboBox, LineEdit, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Card, EmptyState, FtSwitch, IconButton, PageTitle, PillButton, StatusPill, SubTab, ToggleLine, UiIcon } from "components.slint";
-import { AutorunRow, CleanerRow, TweakRow } from "types.slint";
+import { AutorunRow, CleanerRow, TelProcRow, TweakRow } from "types.slint";
 
 
 
@@ -33,7 +33,7 @@ component StateCard inherits Card {
                     wrap: word-wrap;
                 }
             }
-            StatusPill {
+            if root.state_text != "" : StatusPill {
                 text: root.state_text;
                 tone: root.state_tone;
                 filled: true;
@@ -148,6 +148,7 @@ export component ProtectPage inherits Rectangle {
     in property <int> defender_state;
     in property <bool> defender_installed: true;
     in property <int> hosts_state;
+    in property <[TelProcRow]> telproc_rows;
     in property <int> hosts_count;
     in-out property <bool> hosts_telemetry: true;
     in-out property <bool> hosts_ads: true;
@@ -171,6 +172,9 @@ export component ProtectPage inherits Rectangle {
     callback defender_apply(bool);
     callback hosts_apply();
     callback hosts_restore();
+    callback telproc_block_all();
+    callback block_app(string);
+    callback unblock_app(string);
     callback bypass_install();
     callback bypass_open_dir();
     callback bypass_stop();
@@ -476,7 +480,95 @@ export component ProtectPage inherits Rectangle {
                     }
                 }
             }
-            Rectangle { vertical-stretch: 1; }
+
+            // ---------- telemetry processes ----------
+            StateCard {
+                vertical-stretch: 1;
+                title: "Телеметрия процессами";
+                desc: "Системные компоненты Windows, передающие диагностику и телеметрию. Чистые телеметрийные процессы блокируются без потерь; у смешанных блокировка отключит и полезные функции (виджеты, поиск, WebView).";
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.telproc_rows.length + " компонентов найдено";
+                        color: Theme.text-dim;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                    }
+                    PillButton {
+                        width: 230px;
+                        text: "Заблокировать телеметрийные";
+                        danger: true;
+                        clicked => { root.telproc_block_all(); }
+                    }
+                }
+                if root.telproc_rows.length == 0 : EmptyState {
+                    text: "Телеметрийные процессы не найдены на этой системе";
+                }
+                if root.telproc_rows.length > 0 : ListView {
+                    vertical-stretch: 1;
+                    for p in root.telproc_rows : Rectangle {
+                        height: 40px;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: p.name;
+                                        color: Theme.text;
+                                        font-size: 11.5px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    StatusPill {
+                                        text: p.kind == "pure" ? "телеметрия" : "смешанный";
+                                        tone: p.kind == "pure" ? #ff7eb6 : Theme.warn;
+                                        filled: true;
+                                    }
+                                    if p.blocked : StatusPill {
+                                        text: "BLOCK";
+                                        tone: Theme.danger;
+                                        filled: true;
+                                    }
+                                }
+                                Text {
+                                    text: p.path;
+                                    color: Theme.text-mut;
+                                    font-size: 9px;
+                                    overflow: elide;
+                                }
+                            }
+                            Text {
+                                width: 86px;
+                                text: p.running ? (p.instances > 1 ? "×" + p.instances + " работает" : "работает") : "не запущен";
+                                color: p.running ? Theme.ok : Theme.text-mut;
+                                font-size: 10px;
+                                vertical-alignment: center;
+                            }
+                            PillButton {
+                                width: 118px;
+                                text: p.blocked ? "Разблокир." : "Блок сеть";
+                                danger: !p.blocked;
+                                primary: p.blocked;
+                                enabled: p.path != "";
+                                clicked => {
+                                    if (p.blocked) {
+                                        root.unblock_app(p.path);
+                                    } else {
+                                        root.block_app(p.path);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // ---------- defender ----------

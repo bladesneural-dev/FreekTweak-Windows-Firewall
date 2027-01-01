@@ -126,7 +126,7 @@ component ConnRowView inherits Rectangle {
             alignment: center;
             spacing: 3px;
             Text {
-                text: data.group ? (data.established + " установлено · " + data.listening + " слушает") : (data.service != "" ? data.service : data.proto);
+                text: data.group ? (data.established + " установлено · " + data.listening + " слушает" + (data.tel > 0 ? " · телеметрия ×" + data.tel : "")) : (data.service != "" ? data.service : data.proto);
                 color: data.group ? Theme.text-dim : Theme.text-mut;
                 font-size: 10px;
                 overflow: elide;
@@ -147,12 +147,27 @@ component ConnRowView inherits Rectangle {
                     tone: Theme.danger;
                     filled: true;
                 }
-                if data.group && !data.blocked : StatusPill {
+                if data.group && !data.blocked && data.kind == "pure" : StatusPill {
+                    text: "TEL";
+                    tone: #ff7eb6;
+                    filled: true;
+                }
+                if data.group && !data.blocked && data.kind == "mixed" : StatusPill {
+                    text: "MIX";
+                    tone: Theme.warn;
+                    filled: true;
+                }
+                if data.group && !data.blocked && data.kind == "" : StatusPill {
                     text: "LIVE";
                     tone: Theme.ok;
                     filled: true;
                 }
-                if !data.group : StatusPill {
+                if !data.group && data.cls != "" : StatusPill {
+                    text: data.cls == "telemetry" ? "TEL" : data.cls == "ads" ? "ADS" : data.cls == "trackers" ? "TRK" : "MS";
+                    tone: #ff7eb6;
+                    filled: true;
+                }
+                if !data.group && data.cls == "" : StatusPill {
                     text: data.state;
                     tone: data.state == "ESTABLISHED" ? Theme.ok : Theme.text-dim;
                     filled: data.state == "ESTABLISHED";

@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "freektweak"
-version = "1.0.3"
+version = "1.0.5"
 dependencies = [
  "freektweak-core",
  "libloading 0.8.9",
@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "freektweak-core"
-version = "1.0.2"
+version = "1.0.5"
 dependencies = [
  "libloading 0.8.9",
  "serde",

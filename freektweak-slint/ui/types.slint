@@ -22,6 +22,18 @@ export struct ConnRow {
     listening: int,
     blocked: bool,
     can_block: bool,
+    cls: string,
+    kind: string,
+    tel: int,
+}
+
+export struct TelProcRow {
+    name: string,
+    path: string,
+    kind: string,
+    running: bool,
+    instances: int,
+    blocked: bool,
 }
 
 export struct FirewallRow {

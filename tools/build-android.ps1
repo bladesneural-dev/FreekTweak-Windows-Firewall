@@ -28,7 +28,27 @@ if (!(Test-Path $aar)) {
     } finally { $archive.Dispose() }
 }
 
-Push-Location $project
+# Android NDK's ndk-build runs on GNU make, which can not stat paths with
+# spaces - the build fails with a misleading "APP_BUILD_SCRIPT points to an
+# unknown file" when the project lives under e.g. "Windows Firewall".
+# Junctions do not help because Gradle canonicalizes paths back to the real
+# one; a subst drive letter is not a symlink and survives canonicalization,
+# so the build runs through a temporary virtual drive without spaces.
+$buildRoot = $project
+$substLetter = ''
+if ($project.Contains(' ')) {
+    foreach ($candidate in 'Z','Y','X','W','V','U','T','S','R','Q','P','N','M','L','K','J','I','H','G','F','E','D','B') {
+        if (!(Test-Path ($candidate + ':\'))) { $substLetter = $candidate; break }
+    }
+    if (!$substLetter) { throw 'no free drive letter for subst workaround' }
+    subst ($substLetter + ':') "$project" | Out-Null
+    if (!(Test-Path ($substLetter + ':\app'))) { throw 'subst drive mapping failed' }
+    $buildRoot = $substLetter + ':\'
+    Write-Host "Path contains spaces - building through subst drive ${substLetter}:"
+
+}
+
+Push-Location $buildRoot
 try {
     $sdk = $env:ANDROID_HOME
     if (!$sdk) { $sdk = $env:ANDROID_SDK_ROOT }
@@ -77,4 +97,5 @@ try {
     Write-Host "APK files copied to $dist"
 } finally {
     Pop-Location
+    if ($substLetter) { subst ($substLetter + ':') /d 2>$null | Out-Null }
 }

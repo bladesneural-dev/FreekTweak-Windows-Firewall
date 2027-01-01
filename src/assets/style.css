@@ -443,6 +443,9 @@ body {
 .tag.lis { color: #6cb8ff; background: rgba(108, 184, 255, 0.12); }
 .tag.svc { color: var(--text-dim); background: var(--bg-card-2); border: 1px solid var(--border-soft); }
 .tag.flag { color: var(--warn); background: rgba(255, 181, 69, 0.11); }
+.tag.tel { color: #ff7eb6; background: rgba(255, 126, 182, 0.13); }
+.tag.telproc { color: #ff7eb6; background: rgba(255, 126, 182, 0.13); border: 1px solid rgba(255, 126, 182, 0.35); }
+.tag.mixedproc { color: var(--warn); background: rgba(255, 181, 69, 0.11); border: 1px solid rgba(255, 181, 69, 0.3); }
 
 .switch {
   position: relative;
@@ -2413,3 +2416,21 @@ td.dir.listen { color: #6cb8ff; }
   line-height: 1.5;
 }
 .ok-line svg { margin-top: 1px; flex-shrink: 0; }
+
+/* telemetry process rows (hosts view) */
+.telproc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.telproc-row:last-child { border-bottom: none; }
+.telproc-id { flex: 1; min-width: 0; }
+.telproc-id .mono {
+  font-size: 11px;
+  opacity: 0.65;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

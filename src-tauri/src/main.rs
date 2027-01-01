@@ -164,6 +164,13 @@ fn conn_detail() -> Vec<core::stats::ProcGroup> {
     core::stats::conn_detail()
 }
 
+/// Curated telemetry-relevant Windows processes with their live/block state —
+/// the feed for the one-click anti-telemetry panel in the hosts view.
+#[tauri::command]
+fn telemetry_procs() -> Vec<core::telemetry::TelemetryProc> {
+    core::telemetry::proc_status()
+}
+
 // ---------- Notification policy engine (quiet mode, digest, batching) ----------
 
 /// Display-ready popup descriptor produced by the shared core engine.
@@ -686,6 +693,7 @@ fn main() {
             hosts_status,
             hosts_count,
             hosts_apply,
+            telemetry_procs,
             hosts_restore,
             autorun_list,
             autorun_set,

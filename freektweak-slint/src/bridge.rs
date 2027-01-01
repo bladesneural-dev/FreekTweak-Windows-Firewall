@@ -221,6 +221,9 @@ pub fn connection_rows(filter_text: &str, expanded: &HashSet<String>) -> Vec<Con
             listening: group.listening as i32,
             blocked: group.block_out || group.block_in,
             can_block: !target_path.is_empty(),
+            cls: "".into(),
+            kind: group.kind.clone().into(),
+            tel: group.tel as i32,
         });
 
         if is_expanded {
@@ -244,6 +247,9 @@ pub fn connection_rows(filter_text: &str, expanded: &HashSet<String>) -> Vec<Con
                     listening: 0,
                     blocked: false,
                     can_block: !target_path.is_empty(),
+                    cls: c.cls.clone().into(),
+                    kind: "".into(),
+                    tel: 0,
                 });
             }
         }
@@ -711,7 +717,7 @@ pub fn test_notification() {
 
 // ============ protect / debugger / settings bridge ============
 
-use crate::{AutorunRow, CleanerRow, MutedRow, PacketRow, TopAppRow, TweakRow};
+use crate::{AutorunRow, CleanerRow, MutedRow, PacketRow, TelProcRow, TopAppRow, TweakRow};
 
 fn tweak_state_int(state: core::TweakState) -> i32 {
     match state {
@@ -1352,9 +1358,40 @@ pub fn refresh_ui_async(
     });
 }
 
+/// Telemetry-relevant Windows processes for the one-click panel — mirrors
+/// the Tauri hosts view section.
+fn telproc_rows() -> Vec<TelProcRow> {
+    core::telemetry::proc_status()
+        .iter()
+        .map(|p| TelProcRow {
+            name: p.name.clone().into(),
+            path: p.path.clone().into(),
+            kind: p.kind.clone().into(),
+            running: p.running,
+            instances: p.instances as i32,
+            blocked: p.block_out,
+        })
+        .collect()
+}
+
+/// One-click anti-telemetry: outbound-block every pure-telemetry process
+/// found on the machine. Mixed components are left to the user — blocking
+/// them trades real functionality.
+pub fn perform_telproc_block_all(weak: slint::Weak<AppWindow>) {
+    std::thread::spawn(move || {
+        for p in core::telemetry::proc_status() {
+            if p.kind == "pure" && !p.block_out && !p.path.is_empty() {
+                let _ = core::firewall::block_app(&p.path, core::firewall::Direction::Out);
+            }
+        }
+        refresh_protect_async(weak);
+    });
+}
+
 pub fn refresh_protect_async(weak: slint::Weak<AppWindow>) {
     std::thread::spawn(move || {
         let privacy = privacy_rows();
+        let telprocs = telproc_rows();
         let cleaner = cleaner_rows_cached();
         let cleaner_status = cleaner_status_text();
         let autorun = autorun_rows_cached();
@@ -1367,6 +1404,7 @@ pub fn refresh_protect_async(weak: slint::Weak<AppWindow>) {
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_privacy_rows(ModelRc::new(VecModel::from(privacy)));
+                ui.set_telproc_rows(ModelRc::new(VecModel::from(telprocs)));
                 ui.set_cleaner_rows(ModelRc::new(VecModel::from(cleaner)));
                 ui.set_cleaner_status(cleaner_status.into());
                 ui.set_autorun_rows(ModelRc::new(VecModel::from(autorun)));
